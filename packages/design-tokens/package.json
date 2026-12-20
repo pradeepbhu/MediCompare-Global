@@ -1,0 +1,8 @@
+{
+  "name": "@medicompare/design-tokens",
+  "version": "0.1.0",
+  "private": true,
+  "exports": { ".": "./index.ts", "./tokens.css": "./tokens.css" },
+  "scripts": { "typecheck": "tsc --noEmit --strict index.ts --skipLibCheck --target ES2022 --module esnext --moduleResolution bundler" },
+  "devDependencies": { "typescript": "5.8.3" }
+}

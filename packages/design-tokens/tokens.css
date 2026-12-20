@@ -1,0 +1,17 @@
+:root {
+  --ink: #19383e;
+  --muted: #52696d;
+  --teal: #126b63;
+  --teal-dark: #08564f;
+  --teal-light: #e4f1ed;
+  --cream: #f7f6f1;
+  --surface: #ffffff;
+  --border: #dbe5e1;
+  --gold: #a26124;
+  --error: #9e3131;
+  --font-body: Arial, Helvetica, sans-serif;
+  --font-display: Georgia, 'Times New Roman', serif;
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 24px;
+}

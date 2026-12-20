@@ -1,0 +1,242 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  PATIENT
+  STAFF
+}
+
+enum ServiceType {
+  OPD
+  SURGERY
+}
+
+enum Journey {
+  LOCAL
+  INTERCITY
+  INTERSTATE
+  INTERNATIONAL
+}
+
+enum CaseStatus {
+  REQUESTED
+  REVIEWING
+  CONFIRMED
+  DECLINED
+  WITHDRAWN
+}
+
+model User {
+  id          String       @id @default(uuid()) @db.Uuid
+  account     String       @unique
+  name        String
+  role        Role
+  credential  StaffCredential?
+  memberships Membership[]
+  sessions    Session[]
+  cases       CareCase[]
+  createdAt   DateTime     @default(now())
+}
+
+model StaffCredential {
+  userId       String @id @db.Uuid
+  user         User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  salt         String
+  passwordHash String
+  sealedSecret String
+  lastStep     Int    @default(-1)
+}
+
+model Session {
+  digest       String      @id
+  userId       String      @db.Uuid
+  membershipId String?     @db.Uuid
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  user         User        @relation(fields: [userId], references: [id])
+  membership   Membership? @relation(fields: [membershipId, userId], references: [id, userId])
+  createdAt    DateTime    @default(now())
+
+  @@index([expiresAt])
+  @@index([userId, revokedAt, expiresAt])
+}
+
+model Organization {
+  revisions   ConfigRevision[]
+  id          String           @id @default(uuid()) @db.Uuid
+  name        String           @unique
+  memberships Membership[]
+  branches    Branch[]
+  createdAt   DateTime         @default(now())
+}
+
+model Membership {
+  configAccess ConfigAccess @default(read)
+  id           String       @id @default(uuid()) @db.Uuid
+  userId       String       @db.Uuid
+  tenantId     String       @db.Uuid
+  active       Boolean      @default(true)
+  tenant       Organization @relation(fields: [tenantId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+  sessions     Session[]
+  createdAt    DateTime     @default(now())
+
+  @@unique([userId, tenantId])
+  @@unique([id, userId])
+}
+
+model GeoLocation {
+  id           String        @id @default(uuid()) @db.Uuid
+  city         String
+  region       String
+  countryCode  String        @db.Char(2)
+  country      String
+  origins      MarketRoute[] @relation("origin")
+  destinations MarketRoute[] @relation("destination")
+  branches     Branch[]
+  cases        CareCase[]
+
+  @@unique([countryCode, region, city])
+}
+
+model MarketRoute {
+  originId      String      @db.Uuid
+  destinationId String      @db.Uuid
+  type          ServiceType
+  enabled       Boolean     @default(false)
+  origin        GeoLocation @relation("origin", fields: [originId], references: [id])
+  destination   GeoLocation @relation("destination", fields: [destinationId], references: [id])
+  version       Int         @default(1)
+  updatedAt     DateTime    @updatedAt
+
+  @@id([originId, destinationId, type])
+  @@index([destinationId, type, enabled])
+}
+
+model Branch {
+  id         String       @id @default(uuid()) @db.Uuid
+  tenantId   String       @db.Uuid
+  provider   String       @unique
+  languages  String[]
+  locationId String       @db.Uuid
+  location   GeoLocation  @relation(fields: [locationId], references: [id])
+  tenant     Organization @relation(fields: [tenantId], references: [id])
+  offers     Offer[]
+
+  @@unique([id, tenantId])
+}
+
+model Offer {
+  id         String      @id @default(uuid()) @db.Uuid
+  tenantId   String      @db.Uuid
+  branchId   String      @db.Uuid
+  branch     Branch      @relation(fields: [branchId, tenantId], references: [id, tenantId])
+  specialty  String
+  service    String
+  type       ServiceType
+  priceMinor Int?
+  currency   String      @db.Char(3)
+  inclusions String[]
+  exclusions String[]
+  eligible   Boolean     @default(false)
+  version    Int         @default(1)
+  updatedAt  DateTime    @updatedAt
+  cases      CareCase[]
+
+  @@unique([id, tenantId])
+  @@unique([branchId, service, version])
+}
+
+model CareCase {
+  id             String      @id @default(uuid()) @db.Uuid
+  tenantId       String      @db.Uuid
+  patientId      String      @db.Uuid
+  offerId        String      @db.Uuid
+  originId       String      @db.Uuid
+  patient        User        @relation(fields: [patientId], references: [id])
+  offer          Offer       @relation(fields: [offerId, tenantId], references: [id, tenantId])
+  origin         GeoLocation @relation(fields: [originId], references: [id])
+  journey        Journey
+  status         CaseStatus  @default(REQUESTED)
+  version        Int         @default(1)
+  consentVersion String
+  consentedAt    DateTime    @default(now())
+  revokedAt      DateTime?
+  idempotencyKey String      @db.Uuid
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@unique([patientId, idempotencyKey])
+  @@index([tenantId, createdAt])
+  @@index([patientId, createdAt])
+}
+
+model AuditEvent {
+  configVersion Int?
+  id            String   @id @default(uuid()) @db.Uuid
+  actorId       String   @db.Uuid
+  tenantId      String?  @db.Uuid
+  caseId        String?  @db.Uuid
+  action        String
+  createdAt     DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([caseId, createdAt])
+}
+
+model OutboxEvent {
+  id         String     @id @default(uuid()) @db.Uuid
+  tenantId   String     @db.Uuid
+  caseId     String     @db.Uuid
+  version    Int
+  status     CaseStatus
+  createdAt  DateTime   @default(now())
+  consumedAt DateTime?
+
+  @@unique([caseId, version])
+  @@index([consumedAt, createdAt])
+}
+
+model EventReceipt {
+  eventId   String     @id @db.Uuid
+  tenantId  String     @db.Uuid
+  status    CaseStatus
+  createdAt DateTime   @default(now())
+
+  @@index([tenantId, createdAt])
+}
+
+enum ConfigAccess {
+  read
+  draft
+  review
+}
+
+enum ConfigState {
+  draft
+  approved
+  published
+}
+
+model ConfigRevision {
+  tenantId     String       @db.Uuid
+  tenant       Organization @relation(fields: [tenantId], references: [id])
+  version      Int
+  state        ConfigState  @default(draft)
+  brand        String       @db.VarChar(60)
+  author       String       @db.Uuid
+  reviewer     String?      @db.Uuid
+  publisher    String?      @db.Uuid
+  restoredFrom Int?
+  effectiveAt  DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@id([tenantId, version])
+}

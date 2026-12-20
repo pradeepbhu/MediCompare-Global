@@ -1,0 +1,23 @@
+{
+  "name": "@medicompare/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "openapi-typescript ../../apps/api/openapi.json -o src/schema.d.ts",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "openapi-fetch": "^0.15.0"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.10.1",
+    "typescript": "5.9.3"
+  },
+  "exports": {
+    "./schema": {
+      "types": "./src/schema.d.ts"
+    }
+  }
+}

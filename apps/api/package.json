@@ -1,0 +1,38 @@
+{
+  "name": "@medicompare/api",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "ts-node src/main.ts",
+    "start": "node dist/src/main.js",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "node --require ts-node/register --test test/*.test.ts",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "ts-node prisma/seed.ts",
+    "openapi": "ts-node src/openapi.ts"
+  },
+  "dependencies": {
+    "@nestjs/common": "11.2.14",
+    "@nestjs/core": "11.2.14",
+    "@nestjs/platform-express": "11.2.14",
+    "@nestjs/swagger": "11.4.8",
+    "@prisma/client": "6.19.3",
+    "class-transformer": "0.5.1",
+    "class-validator": "0.14.2",
+    "dotenv": "16.6.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "@medicompare/config": "workspace:*",
+    "otpauth": "9.4.1"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.5",
+    "@types/node": "22.19.1",
+    "prisma": "6.19.3",
+    "ts-node": "10.9.2",
+    "typescript": "5.9.3"
+  }
+}

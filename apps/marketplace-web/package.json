@@ -1,0 +1,26 @@
+{
+  "name": "@medicompare/marketplace-web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 3000",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 3000",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "15.5.31",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "lucide-react": "0.468.0",
+    "@medicompare/design-tokens": "workspace:*",
+    "@medicompare/api-client": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "typescript": "5.8.3"
+  }
+}
