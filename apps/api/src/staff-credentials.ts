@@ -50,6 +50,10 @@ export async function verifyFactors(
   if (!credential || !timingSafeEqual(hash, Buffer.from(credential.passwordHash, 'hex')))
     return null
 
+  return verifyAuthenticator(credential, code)
+}
+
+export function verifyAuthenticator(credential: StaffCredential, code: string) {
   const blob = Buffer.from(credential.sealedSecret, 'base64')
   const cipher = createDecipheriv('aes-256-gcm', readPrivateFile(keyPath), blob.subarray(0, 12))
   cipher.setAAD(Buffer.from(credential.userId))

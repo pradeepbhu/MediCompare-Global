@@ -1,0 +1,26 @@
+{
+  "name": "@medicompare/partner-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "android": "sh ../../scripts/android.sh partner",
+    "mobile:start": "EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 expo start --dev-client --localhost --port 8082",
+    "build": "EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 expo export --platform ios --platform android --output-dir dist",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test api.test.mjs"
+  },
+  "dependencies": {
+    "@medicompare/api-client": "workspace:*",
+    "@medicompare/design-tokens": "workspace:*",
+    "expo": "58.1.4",
+    "expo-dev-client": "58.0.23",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "5.11.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "typescript": "5.9.3"
+  }
+}

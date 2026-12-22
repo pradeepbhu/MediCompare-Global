@@ -6,6 +6,8 @@ export type Catalog = Schemas["Catalog"];
 export type PatientCase = Schemas["CaseView"];
 export type Session = Schemas["Credentials"];
 
+export class ExpiredSession extends Error {}
+
 export async function api<T>(
   path: string,
   init: RequestInit = {},
@@ -20,6 +22,8 @@ export async function api<T>(
     },
     cache: "no-store",
   });
+  if (response.status === 401 && token)
+    throw new ExpiredSession("Your session expired. Please sign in again.");
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     throw new Error(

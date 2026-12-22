@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, lstatSync } from "node:fs";
 import { TOTP } from "otpauth";
 
 const account = process.argv[2];
@@ -9,12 +9,34 @@ if (
 )
   throw Error("Run only from an interactive local development terminal");
 if (
-  !["delhi", "delhi-reviewer", "lucknow", "dubai", "regional"].includes(account)
+  ![
+    "patient-local",
+    "delhi",
+    "delhi-admin",
+    "delhi-reviewer",
+    "lucknow",
+    "dubai",
+    "regional",
+    "desk-observer",
+    "desk-suspended",
+    "desk-revoked",
+    "desk-invitee",
+  ].includes(account)
 )
-  throw Error("Choose delhi, delhi-reviewer, lucknow, dubai or regional");
-const file = ".local/staff.json";
-if (statSync(file).mode & 0o077)
-  throw Error("Staff fixture permissions must be private");
+  throw Error(
+    "Choose patient-local, delhi, delhi-admin, delhi-reviewer, lucknow, dubai, regional, desk-observer, desk-suspended, desk-revoked or desk-invitee",
+  );
+const file =
+  account === "patient-local"
+    ? ".local/patient.json"
+    : account === "delhi-admin"
+      ? ".local/admin.json"
+      : account.startsWith("desk-")
+        ? ".local/demo-accounts.json"
+        : ".local/staff.json";
+const info = lstatSync(file);
+if (!info.isFile() || info.mode & 0o077)
+  throw Error("Fixture permissions must be private");
 const fixture = JSON.parse(readFileSync(file, "utf8"))[account];
 if (!fixture)
   throw Error("Run the local database setup to provision this fixture");

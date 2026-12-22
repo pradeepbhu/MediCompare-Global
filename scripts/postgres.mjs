@@ -9,6 +9,11 @@ const action = process.argv[2];
 const directory = resolve(".local/postgres");
 mkdirSync(".local", { recursive: true, mode: 0o700 });
 const env = "apps/api/.env";
+const adminFile = ".local/admin";
+if (existsSync(directory) && (!existsSync(adminFile) || !existsSync(env)))
+  throw Error(
+    "Existing database directory is missing credentials. Restore them before startup.",
+  );
 if (!existsSync(env) && action === "start") {
   const secret = randomBytes(32).toString("hex");
   writeFileSync(
@@ -24,7 +29,7 @@ if (!appPassword)
   throw Error(
     "Expected generated local database configuration. Existing .env preserved.",
   );
-const adminFile = ".local/admin";
+
 if (!existsSync(adminFile))
   writeFileSync(adminFile, randomBytes(32).toString("hex"), {
     flag: "wx",

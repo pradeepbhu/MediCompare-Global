@@ -2,7 +2,7 @@
 
 Use only synthetic data and loopback. Anyone on the local API can start a shared patient demo session. Staff sign-in checks a password and a time-based code. The same private local fixture supplies both factors, so access to that file permits staff sign-in. These fixtures are for development only.
 
-Run `npx pnpm@10.20.0 db:setup` at the repository root to generate Prisma, migrate, seed and apply runtime grants. Run `npx pnpm@10.20.0 contract` to regenerate the [OpenAPI 3 document](apps/api/openapi.json) and client types. The API listens at `http://127.0.0.1:4000/v1` when started with `npx pnpm@10.20.0 --filter @medicompare/api dev`. Seed uses `mc_app` and API runtime uses `mc_api`. Both require `DEMO_MODE=true` and the local database `medicompare_demo` on port 55432. Production mode is refused.
+Follow [setup](SETUP.md) for first use or resume. Run `pnpm setup:local` for pending migrations. Existing embedded databases skip the full seed. Run `npx pnpm@10.20.0 contract` to regenerate the [OpenAPI 3 document](apps/api/openapi.json) and client types. The API listens at `http://127.0.0.1:4000/v1` when started with `npx pnpm@10.20.0 --filter @medicompare/api dev`. Seed uses `mc_app` and API runtime uses `mc_api`. Both require `DEMO_MODE=true` and the local database `medicompare_demo` on port 55432. Production mode is refused.
 
 ## Routes
 
@@ -52,3 +52,53 @@ A stale version or invalid transition returns 409. Read the configuration again 
 The API sends `X-Request-ID`, disables caching and returns errors shaped like `{"code":"CONFLICT","message":"Reload the case","requestId":"<uuid>"}`. Handle 400 for invalid input and disabled routes, 401 for failed authentication or unavailable sessions, 403 for forbidden actions, 404 for absent or out-of-scope cases and 409 for stale versions or invalid transitions. A process-wide development limit allows 600 requests per minute. Staff password checks also have rolling one-minute limits of five attempts per account and 30 overall per process. Wait before retrying a 429. No client IP proxy trust or distributed limiting is configured.
 
 Run `npx pnpm@10.20.0 --filter @medicompare/api test` against the seeded local database. Tests use a separate HTTP listener on a dynamic loopback port with the runtime role. The fixture owner creates and removes isolated test identities and cases. Seeded staff authentication counters remain untouched. Audit events, outbox entries and any local delivery receipts remain synthetic. Resetting the demo database removes this history.
+
+## Local onboarding checkpoint · 2026-12-20
+
+Authenticated staff and individually provisioned patients can use DELETE /v1/auth/sessions to invalidate all their sessions. The shared demo is denied. Session memberships include teamAdmin.
+
+| Method and path | Behavior |
+|---|---|
+| GET /v1/invitations | Returns admin and items. Administrators see their organization history. Other staff see their own inbox |
+| POST /v1/invitations | Administrator sends only account, a lowercase account identifier. Returns 201 or 409 for unavailable destinations |
+| POST /v1/invitations/{id}/accept | Recipient accepts a pending invitation within 24 hours. Returns 204. Refresh session memberships before switching |
+| DELETE /v1/invitations/{id} | Issuing organization administrator cancels a pending invitation. Returns 204 |
+
+The API derives the organization from staff session state. There is no email delivery or arbitrary role assignment.
+
+## Access and identity · 2026-12-21
+
+| Route | Authorization and behavior |
+|---|---|
+| GET /v1/access-reviews | Active team administrator. Lists accepted coordinator grants with membership id, account, acceptedAt, active, reviewedAt and revokedAt |
+| POST /v1/access-reviews/{id} | Send decision retain or revoke and the exact reviewedAt string from the list, initially null. Returns 204, 409 on stale or inactive records, 404 for unavailable targets, 403 for unauthorized roles |
+| POST /v1/auth/patient | Provisioned individual synthetic patient. Accepts account, password and six-digit code. Returns 201 and a patient session without memberships. The shared demo identity cannot use this endpoint |
+
+
+## Local identity and directory checkpoint · 2026-12-21
+
+Under /v1/auth, POST register → verify → enroll for local email enrollment. POST recover starts replacement pairing with an unused recovery proof. POST identity/start takes provider and address. POST identity/verify takes challengeId, state and code and returns the action and a single-use grant. POST identity/signup requires grant, password and consent followed by enroll. POST identity/login and identity/link take grant and authenticator code. For linking include the same patient bearer throughout. See apps/api/openapi.json for schemas. POST /v1/invitations/roles accepts name, branchId and permissions for team administrators. Pass caseRoleId when inviting. Profile comparison consumes GET /v1/catalog.
+
+
+## Invited staff enrollment · 2026-12-21
+
+POST /v1/invitations as a team administrator with account beginning new- reserves a new synthetic identity. Existing eligible staff still accept through the signed-in inbox. In the development API POST requests under /v1/auth/staff implement these operations.
+
+| Operation | Input | Output |
+|---|---|---|
+| start | account | challengeId |
+| setup | challengeId, code, password | enrollmentId, organization, secret |
+| recover | account, recoveryCode, password | enrollmentId, organization, secret |
+| confirm | enrollmentId, code | codes (eight new recovery codes) |
+
+Setup and recover are alternative steps before confirm. The API obtains the tenant from the invitation or active membership. A start response does not establish that an account exists. Confirmation does not create a session. Sign in separately via /v1/auth/login.
+
+
+## Coordinator access history · 2026-12-21
+
+GET /v1/access-reviews includes history per accepted membership. Each item contains kind (invited, accepted, activated, retained or revoked) and occurred (UTC timestamp). The array is newest first, limited to ten records. Older grants can have incomplete history. No general audit API or credential events are exposed.
+
+
+## Branch role permissions and retirement · 2026-12-21
+
+Team admins create roles at POST /v1/invitations/roles. Provide name, branchId and permissions. Valid sets are ["case.read"] and ["case.read", "case.review"]. The API normalizes order, rejects duplicates, unknown names and missing read permission, and accepts the legacy boolean canReview only when permissions is omitted. GET /v1/invitations lists active roles and both representations. DELETE /v1/invitations/roles/{id} returns 204 on retirement, 404 for missing, retired or foreign roles and 403 for non-admin staff. A role name remains reserved.

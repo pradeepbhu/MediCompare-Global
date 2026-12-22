@@ -19,4 +19,23 @@ Case state is distinct from clinical approval, quoted terms, slot reservations a
 
 The configuration library accepts only brand, theme and comparison limit. Drafts replace one scope's overrides. Separate review precedes publication. Restoring an old revision creates a new draft. Effective settings overlay platform, country, tenant, branch and user in that order. Tenant brand names are persisted with forced row security and server-checked membership grants. The staff console previews, drafts and publishes through separate accounts. Other settings and levels remain library-only.
 
-OpenAPI describes the HTTP boundary. A generated typed client is available separately. Web apps use local fetch adapters. The marketplace imports generated catalog, session and case response types. Keep the modular monolith until observed scaling or ownership constraints justify extraction. Private object storage, BullMQ and mobile clients remain planned.
+OpenAPI describes the HTTP boundary. A generated typed client is available separately. Web apps use local fetch adapters. The marketplace imports generated catalog, session and case response types. Keep the modular monolith until observed scaling or ownership constraints justify extraction. Redis-backed BullMQ dispatches tenant work when configured. PostgreSQL retains the durable outbox. Private MinIO is limited to synthetic service probes. Two Expo clients use the loopback v1 API.
+
+## Access and identity · 2026-12-21
+
+The API derives review scope from authenticated membership. PostgreSQL verifies the administrator session again, locks the coordinator credential before the grant, then updates the grant, sessions and audit in one transaction. Patient credentials use a separate registry and the existing bearer session model.
+
+
+## Local identity and directory checkpoint · 2026-12-21
+
+Enrollment and identity linking run inside the API. The demo uses a local code sink and ephemeral signing keys. PostgreSQL transactions protect account creation, authenticator rotation, session invalidation and role acceptance. Public provider profiles use only the public catalog. Patient mobile keeps individual sessions in memory.
+
+
+## Invited staff enrollment · 2026-12-21
+
+The staff pairing controller reuses the local OTP inbox and credential encryption. Challenge lookup and pairing are short-lived process state. The database gates final invitation acceptance and recovery. Local staff lifecycle instructions are in SETUP.md.
+
+
+## Branch role permissions and retirement · 2026-12-21
+
+The case API resolves permissions at request time. Existing branch roles stay immutable, except for one-way retirement. The role catalog filters retired roles while authorization and access history continue to resolve the original grant. The ERP blocks stale role selections until the administrator chooses access again.

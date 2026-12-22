@@ -1,8 +1,72 @@
 # Prioritized backlog
 
-- [ ] Replace shared demo accounts with tested identities, revocable scoped memberships, MFA and independent privilege review. Separate database ownership, API and worker grants.
+- [x] Separate API, worker and database owner. Verify fixture password and TOTP, organization switching, logout and scoped staff invitations.
+- [x] Review, retain and revoke accepted coordinator access. Verified tenant isolation, stale writes, affected sessions and audit entries.
+- [x] Added individual synthetic patient sign-in, isolated history and all-device sign-out.
+- [x] Local web patient authenticator enrollment, replay protection and recovery with session invalidation.
+- [x] Local invited staff authenticator enrollment, challenge expiry, recovery audit and session invalidation.
+- [x] Team administrator access history for accepted grants, ten latest events, scoped and redacted.
+- [x] Migrated branch case roles to explicit case.read and case.review permission sets and verified retirement for future invitations.
+- [ ] Next add branch-scoped branding overrides with organization fallback, independent approval, preview, audit and rollback.
+- [x] Synthetic patient contact proofs and custom case roles limited to one branch.
+- [ ] Add reviewed identity verification, enterprise permissions and staff lifecycle management.
+- [ ] Connect approved live OAuth callbacks, durable challenge storage and mobile signup. Add independently sourced clinician, clinic, diagnostic and facilitator profiles.
+- [x] Run and verify the isolated Compose stack, including repeat startup.
+- [ ] Test complete native workflows on controlled devices.
 - [ ] Extend tenant branding revisions to platform, country, branch and user settings. Add effective dates, audit diffs and tested cache invalidation.
 - [ ] Adopt generated client in both apps. Add verified catalog publishing and paged search with eligible route indexes, consented nearby mode and accessible offline behavior.
 - [ ] Extend independent care requests into appointment slots and expiring immutable quote lines. Test simultaneous acceptance, consent withdrawal and recipient isolation.
 - [ ] Add private quarantine and retention workflow before any file input. Add governed optional adapters and delivery retries.
 - [ ] Execute remaining gates in DEVELOPMENT_ROADMAP.md. Track tests separately from feature presence.
+
+## Incremental verification log
+
+- [x] Recovered interrupted workspace and validated Compose configuration (2026-12-21)
+- [x] Restored ERP rendering and reviewed inherited page state (2026-12-21)
+- [x] Applied additive access review migration seven and regenerated contract (2026-12-21)
+- [x] Verified isolated Docker engine and Compose CLI (2026-12-21)
+- [x] Verified review decisions, stale writes and sibling access in PostgreSQL (2026-12-21)
+- [x] Passed end-to-end access review and regression (2026-12-21)
+- [x] Verified Compose database, queue and storage containers (2026-12-21)
+- [x] Applied migration eight for independent synthetic patient credentials (2026-12-21)
+- [x] Passed independent patient API isolation test (2026-12-21)
+- [x] Rebuilt and checked four local native artifacts (2026-12-21)
+- [x] Extended database privilege and service checks (2026-12-21)
+- [x] Verified individual patient sign-in and history in Chrome (2026-12-21)
+- [x] Verified complete isolated Compose startup (2026-12-21)
+- [x] Verified account-wide patient logout API (2026-12-21)
+- [x] Verified repeat Docker startup and added healthcheck:compose (2026-12-21)
+- [x] Passed latest host regression, audit and live checks (2026-12-21)
+- [x] Verified native launches and Android discovery interactions (2026-12-21)
+- [x] Saved native QA evidence and final host and Compose verification (2026-12-21)
+- [x] Applied enrollment migration nine and enforced read-only demo actions (2026-12-21)
+- [x] Passed independent enrollment, recovery and restricted role API tests (2026-12-21)
+- [x] Verified four additional demo accounts and private credentials inventory (2026-12-21)
+- [x] Passed browser registration through recovery and sign-out (2026-12-21)
+- [x] Applied additive branch role migration ten (2026-12-21)
+- [x] Passed scoped invitation and branch RLS test (2026-12-21)
+- [x] Passed first complete guest and authentication regression (2026-12-21)
+- [x] Applied identity link migration eleven and added mobile My care (2026-12-21)
+- [x] Sandbox identity API focused verification (2026-12-21)
+- [x] Verified sandbox sign-in regression and native patient builds (2026-12-21)
+- [x] Guest provider profile comparison and infrastructure verification (2026-12-21)
+- [x] Provider configuration boundary tests (2026-12-21)
+- [x] Integrated regression and refreshed Compose image (2026-12-21)
+- [x] Restored host development services and verified all 12 fixture outcomes (2026-12-21)
+- [x] Applied staff enrollment migration 12 on host (2026-12-21)
+- [x] Invitation-bound staff API proof and recovery verification (2026-12-21)
+- [x] Verified staff challenge expiration and lockout (2026-12-21)
+- [x] ERP activation and recovery browser verification (2026-12-21)
+- [x] Cross-tenant first invitation protection and Docker layout checks (2026-12-21)
+- [x] Isolated enrollment regression fixtures (2026-12-21)
+- [x] Restricted access history database projection and API tests (2026-12-21)
+- [x] Staff enrollment regression with isolated API tests (2026-12-21)
+- [x] ERP access history regression and stack refresh (2026-12-21)
+- [x] Verified staff lifecycle checkpoint on main at 26e3051 plus uncommitted changes (2026-12-21)
+- [x] Applied branch permission migration 14 on host (2026-12-21)
+- [x] Verified explicit case permissions and scoped writes (2026-12-21)
+- [x] Role retirement and invitation concurrency checks (2026-12-21)
+- [x] Recovered regression fixture and verified Compose migrations (2026-12-21)
+- [x] Verified branch role checkpoint on main at 26e3051 plus uncommitted changes (2026-12-21)
+- [x] Verified both Android clients on Pixel_10a (2026-12-21)
+- [x] Branch branding storage migration 16 on host (2026-12-21)

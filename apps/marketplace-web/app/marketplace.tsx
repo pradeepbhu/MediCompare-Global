@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  ExpiredSession,
   type Catalog,
   type Location,
   type Offer,
@@ -43,6 +44,10 @@ import {
   money,
 } from "./api";
 
+import { ProviderProfile } from "./provider-profile";
+import { IdentityMethods } from "./identity-methods";
+import { AccountAccess } from "./account-access";
+
 type Mode = "near" | "anywhere" | "travel";
 type SearchState = {
   query: string;
@@ -51,7 +56,14 @@ type SearchState = {
   mode: Mode;
 };
 type ModalKind =
-  "compare" | "budget" | "request" | "journey" | "details" | null;
+  | "compare"
+  | "budget"
+  | "request"
+  | "journey"
+  | "details"
+  | "profile"
+  | "auth"
+  | null;
 const initialSearch: SearchState = {
   query: "",
   origin: "",
@@ -74,10 +86,7 @@ const journeyLabel: Record<PatientCase["journey"], string> = {
 
 function Brand({ light = false }: { light?: boolean }) {
   return (
-    <a
-      className={`brand ${light ? "brand-light" : ""}`}
-      href="#top"
-    >
+    <a className={`brand ${light ? "brand-light" : ""}`} href="#top">
       <span className="brand-mark">
         <Plus size={25} strokeWidth={3.8} />
       </span>
@@ -108,7 +117,9 @@ function dialogTitle(kind: ModalKind) {
     budget: "Plan your care budget",
     request: "Request care directly",
     journey: "Your care journey",
+    profile: "Provider profile",
     details: "Care offering details",
+    auth: "Sign in to request care",
   }[kind ?? "details"];
 }
 
@@ -134,7 +145,7 @@ function Dialog({
   return (
     <dialog
       ref={dialog}
-      className={`dialog ${kind === "compare" ? "dialog-wide" : ""}`}
+      className={`dialog ${kind === "compare" || kind === "profile" ? "dialog-wide" : ""}`}
       aria-labelledby="dialog-title"
       onCancel={(event) => {
         event.preventDefault();
@@ -391,10 +402,16 @@ export default function Marketplace() {
   const [requestOrigin, setRequestOrigin] = useState("");
   const [consent, setConsent] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
+  const [individual, setIndividual] = useState(false);
+  const caseSequence = useRef(0);
+  const [historyState, setHistoryState] = useState<
+    "loading" | "failed" | "ready"
+  >("ready");
   const [cases, setCases] = useState<PatientCase[]>([]);
   const [message, setMessage] = useState("");
   const [operationError, setOperationError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [recoveryPending, setRecoveryPending] = useState(false);
   const requestKey = useRef<{ payload: string; key: string } | null>(null);
 
   const loadCatalog = useCallback(async () => {
@@ -516,14 +533,12 @@ export default function Marketplace() {
     );
 
   function scrollToResults() {
-    document
-      .getElementById("results")
-      ?.scrollIntoView({
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "auto"
-          : "smooth",
-        block: "start",
-      });
+    document.getElementById("results")?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth",
+      block: "start",
+    });
   }
   function submitSearch(event: FormEvent) {
     event.preventDefault();
@@ -589,9 +604,30 @@ export default function Marketplace() {
     if (kind === "journey" && session) void loadCases(session.token);
   }
   function closeModal() {
-    if (!busy) setModal(null);
+    if (busy) return;
+    if (
+      recoveryPending &&
+      !window.confirm(
+        "Close without confirming you stored your recovery codes? They cannot be displayed again.",
+      )
+    )
+      return;
+    setRecoveryPending(false);
+    setModal(null);
+  }
+  function clearPatient() {
+    caseSequence.current++;
+    requestKey.current = null;
+    setIndividual(false);
+    setSession(null);
+    setCases([]);
+    setMessage("");
+    setHistoryState("ready");
   }
   async function loadCases(token: string) {
+    const seq = ++caseSequence.current;
+    setHistoryState("loading");
+    setOperationError("");
     try {
       const items: PatientCase[] = [];
       let cursor: string | null = null;
@@ -604,8 +640,14 @@ export default function Marketplace() {
         items.push(...page.items);
         cursor = page.next;
       } while (cursor);
+      if (seq !== caseSequence.current) return;
       setCases(items);
+      setHistoryState("ready");
     } catch (error) {
+      if (seq !== caseSequence.current) return;
+      setCases([]);
+      setHistoryState("failed");
+      if (error instanceof ExpiredSession) clearPatient();
       setOperationError(
         error instanceof Error
           ? error.message
@@ -613,28 +655,21 @@ export default function Marketplace() {
       );
     }
   }
-  async function signIn() {
-    const value = await api<Session>("/auth/demo", {
-      method: "POST",
-      body: JSON.stringify({ account: "patient" }),
-    });
+  async function connectPatient(value: Session, isIndividual: boolean) {
+    if (session && session.token !== value.token) {
+      await api<void>(
+        "/auth/session",
+        { method: "DELETE" },
+        session.token,
+      ).catch(() => undefined);
+    }
+    clearPatient();
+    setIndividual(isIndividual);
     setSession(value);
-    return value;
-  }
-  async function openDemo() {
-    setBusy(true);
-    setOperationError("");
-    try {
-      const value = await signIn();
+    if (modal === "auth") {
+      setModal("request");
+    } else {
       await loadCases(value.token);
-    } catch (error) {
-      setOperationError(
-        error instanceof Error
-          ? error.message
-          : "Unable to start demo session.",
-      );
-    } finally {
-      setBusy(false);
     }
   }
   async function submitRequest(event: FormEvent) {
@@ -647,10 +682,14 @@ export default function Marketplace() {
       busy
     )
       return;
-    setBusy(true);
     setOperationError("");
+    if (!session || !individual) {
+      setModal("auth");
+      return;
+    }
+    setBusy(true);
     try {
-      const active = session ?? (await signIn());
+      const active = session;
       const payload = JSON.stringify({
         offerId: selectedOffer.id,
         originId: requestOrigin,
@@ -672,6 +711,10 @@ export default function Marketplace() {
       setMessage("Your care request has been sent to the provider.");
       setModal("journey");
     } catch (error) {
+      if (error instanceof ExpiredSession) {
+        clearPatient();
+        setModal("auth");
+      }
       setOperationError(
         error instanceof Error ? error.message : "Unable to send request.",
       );
@@ -680,7 +723,13 @@ export default function Marketplace() {
     }
   }
   async function withdraw(item: PatientCase) {
-    if (!session || busy || !window.confirm("Withdraw this request?")) return;
+    if (
+      !session ||
+      !individual ||
+      busy ||
+      !window.confirm("Withdraw this request?")
+    )
+      return;
     setBusy(true);
     setOperationError("");
     try {
@@ -697,27 +746,39 @@ export default function Marketplace() {
       );
       setMessage("Request withdrawn.");
     } catch (error) {
+      await loadCases(session.token);
       setOperationError(
         error instanceof Error ? error.message : "Could not withdraw request.",
       );
-      await loadCases(session.token);
     } finally {
       setBusy(false);
     }
   }
-  async function signOut() {
-    if (!session) return;
+  async function signOut(everywhere = false) {
+    if (!session || busy) return;
+    if (
+      everywhere &&
+      (!individual ||
+        !window.confirm(
+          "Sign out of My care on all devices, including this one?",
+        ))
+    )
+      return;
     setBusy(true);
     setOperationError("");
     try {
-      await api<void>("/auth/session", { method: "DELETE" }, session.token);
-      setSession(null);
-      setCases([]);
-    } catch (error) {
-      setOperationError(
-        error instanceof Error ? error.message : "Could not sign out.",
+      await api<void>(
+        everywhere ? "/auth/sessions" : "/auth/session",
+        { method: "DELETE" },
+        session.token,
       );
+    } catch (error) {
+      if (!(error instanceof ExpiredSession))
+        setOperationError(
+          "Signed out on this device. Server sign-out could not be confirmed.",
+        );
     } finally {
+      clearPatient();
       setBusy(false);
     }
   }
@@ -1069,7 +1130,7 @@ export default function Marketplace() {
                     checked={savedOnly}
                     onChange={(event) => setSavedOnly(event.target.checked)}
                   />{" "}
-                  Saved offerings ({favorites.length})
+                  This device’s shortlist ({favorites.length})
                 </label>
                 <div className="filter-info">
                   <ShieldCheck size={20} />
@@ -1146,7 +1207,7 @@ export default function Marketplace() {
                             </span>
                             <button
                               className={`save-btn ${saved ? "saved" : ""}`}
-                              aria-label={`${saved ? "Remove saved" : "Save"} ${offer.service} at ${offer.provider}`}
+                              aria-label={`${saved ? "Remove from shortlist" : "Shortlist"} ${offer.service} at ${offer.provider}`}
                               aria-pressed={saved}
                               onClick={() => toggleFavorite(offer.id)}
                             >
@@ -1164,9 +1225,13 @@ export default function Marketplace() {
                             >
                               {offer.service}
                             </button>
-                            <p className="provider">
+                            <button
+                              className="provider"
+                              aria-label={`View provider profile for ${offer.provider}`}
+                              onClick={() => showModal("profile", offer)}
+                            >
                               <Building2 size={15} /> {offer.provider}
-                            </p>
+                            </button>
                             <p className="location">
                               <MapPin size={15} /> {locationName(dest)}
                               {origin && dest ? (
@@ -1494,6 +1559,14 @@ export default function Marketplace() {
               )}
             </div>
           )}
+          {modal === "profile" && selectedOffer && (
+            <ProviderProfile
+              initial={selectedOffer}
+              offers={offers}
+              place={(id) => locationName(getLocation(id))}
+              open={(offer) => showModal("details", offer)}
+            />
+          )}
           {modal === "details" && selectedOffer && (
             <div className="dialog-body">
               <div className="detail-identity">
@@ -1608,9 +1681,10 @@ export default function Marketplace() {
                 </span>
               </label>
               <p className="fineprint">
-                Demo account uses synthetic records. Avoid entering real patient
-                information. Provider confirmation is required before an
-                appointment or treatment is arranged.
+                {(!session || !individual) &&
+                  "Sign in with an individual patient account to send this request. Your selections will be retained. "}
+                Avoid entering real patient information. Provider confirmation
+                is required before an appointment or treatment is arranged.
               </p>
               {operationError && (
                 <p className="error-message" role="alert">
@@ -1624,31 +1698,43 @@ export default function Marketplace() {
               >
                 {busy
                   ? "Sending request…"
-                  : session
+                  : session && individual
                     ? "Send direct request"
-                    : "Send request as demo patient"}{" "}
+                    : "Sign in to send request"}{" "}
                 <ArrowRight size={18} />
               </button>
             </form>
           )}
+          {modal === "auth" && (
+            <div className="dialog-body">
+              <AccountAccess
+                busy={busy}
+                setBusy={setBusy}
+                setRecoveryPending={setRecoveryPending}
+                error={operationError}
+                setError={setOperationError}
+                forRequest
+                onConnected={connectPatient}
+                onCancel={() => {
+                  setOperationError("");
+                  setModal("request");
+                }}
+              />
+            </div>
+          )}
           {modal === "journey" && (
             <div className="dialog-body">
               {!session ? (
-                <div className="empty-state">
-                  <ClipboardList size={34} />
-                  <h3>Track your care requests</h3>
-                  <p>
-                    Use the local synthetic patient account to view requests and
-                    provider responses.
-                  </p>
-                  <button
-                    className="button button-primary"
-                    onClick={openDemo}
-                    disabled={busy}
-                  >
-                    {busy ? "Connecting…" : "Continue as demo patient"}
-                  </button>
-                </div>
+                <AccountAccess
+                  busy={busy}
+                  setBusy={setBusy}
+                  setRecoveryPending={setRecoveryPending}
+                  error={operationError}
+                  setError={setOperationError}
+                  forRequest={false}
+                  onConnected={connectPatient}
+                  onCancel={closeModal}
+                />
               ) : (
                 <>
                   <div className="journey-header">
@@ -1667,13 +1753,46 @@ export default function Marketplace() {
                       <button
                         className="text-button"
                         disabled={busy}
-                        onClick={signOut}
+                        onClick={() => void signOut()}
                       >
                         Sign out
                       </button>
+                      {individual && (
+                        <button
+                          className="text-button"
+                          disabled={busy}
+                          onClick={() => void signOut(true)}
+                        >
+                          Sign out on all devices
+                        </button>
+                      )}
                     </div>
                   </div>
-                  {cases.length ? (
+                  {individual && (
+                    <details className="identity-link">
+                      <summary>Manage sign-in methods</summary>
+                      <p>
+                        Linking requires a new code from your current
+                        authenticator. Wait for a new code after signing in.
+                      </p>
+                      <IdentityMethods
+                        token={session.token}
+                        onBusy={setBusy}
+                        onEnroll={() => {}}
+                        onSignedIn={async () => {}}
+                      />
+                    </details>
+                  )}
+                  {!individual && (
+                    <p className="route-banner">
+                      Shared demo history · viewing only
+                    </p>
+                  )}
+                  {historyState === "loading" ? (
+                    <p role="status">Loading your requests…</p>
+                  ) : historyState === "failed" ? (
+                    <p>History unavailable. Use Refresh to retry.</p>
+                  ) : cases.length ? (
                     <div className="case-list">
                       {cases.map((item) => (
                         <article className="case-card" key={item.id}>
@@ -1697,17 +1816,18 @@ export default function Marketplace() {
                             Last updated{" "}
                             {new Date(item.updatedAt).toLocaleString()}
                           </p>
-                          {(item.status === "REQUESTED" ||
-                            item.status === "REVIEWING" ||
-                            item.status === "CONFIRMED") && (
-                            <button
-                              className="text-button"
-                              disabled={busy}
-                              onClick={() => withdraw(item)}
-                            >
-                              Withdraw request
-                            </button>
-                          )}
+                          {individual &&
+                            (item.status === "REQUESTED" ||
+                              item.status === "REVIEWING" ||
+                              item.status === "CONFIRMED") && (
+                              <button
+                                className="text-button"
+                                disabled={busy}
+                                onClick={() => withdraw(item)}
+                              >
+                                Withdraw request
+                              </button>
+                            )}
                         </article>
                       ))}
                     </div>
@@ -1732,7 +1852,7 @@ export default function Marketplace() {
                   )}
                 </>
               )}
-              {operationError && (
+              {session && operationError && (
                 <p className="error-message" role="alert">
                   {operationError}
                 </p>

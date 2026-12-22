@@ -42,3 +42,11 @@ The original hero photograph is AI-generated for illustration using the imagegen
 - [Staff dashboard](docs/screenshots/desk.png)
 
 These captures use synthetic data and Google Chrome. Native devices and automated pixel-diff baselines remain pending.
+
+## Local onboarding checkpoint · 2026-12-20
+
+The staff workspace separates administrator invitations from case navigation. Native discovery and partner queue share workspace design tokens. Check large text, contrast, safe areas and screen reader focus on devices before release.
+
+## Identity views
+
+The review desk displays accepted grants with the last decision time, and places confirmation next to the selected account. The patient dialog distinguishes individual sign-in from shared demo access and shows loading, unavailable, expired and empty states. See [native captures](docs/screenshots/2026-12-21) for device rendering.

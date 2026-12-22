@@ -3,18 +3,25 @@
 import { useState } from "react";
 
 export type Revision = {
+  inherit?: boolean;
   version: number;
   brand: string;
   state: "draft" | "approved" | "published";
 };
 
 export type BrandConfig = {
+  branchId: string | null;
+  branches: { id: string; provider: string }[];
+  organizationBrand: string;
+  branchLocked: boolean;
+  inherited: boolean;
   brand: string;
   access: "draft" | "review" | "read";
   history: Revision[];
 };
 
 export type ConfigChange =
+  | { inherit: true; expectedVersion: number }
   | { brand: string; expectedVersion: number }
   | { restoreVersion: number; expectedVersion: number }
   | { version: number; action: "approve" | "publish" };
@@ -39,6 +46,9 @@ export function BrandSettings({
   const [draft, setDraft] = useState(config.history[0]?.brand ?? config.brand);
   const [previewVersion, setPreviewVersion] = useState<number | null>(null);
   const latest = config.history[0];
+  const [inherit, setInherit] = useState(
+    latest?.state !== "published" && !!latest?.inherit,
+  );
   const expectedVersion = latest?.version ?? 0;
   const activeVersion = config.history.find(
     (revision) => revision.state === "published",
@@ -46,12 +56,19 @@ export function BrandSettings({
   const selectedPreview = config.history.find(
     (revision) => revision.version === previewVersion,
   );
-  const preview =
-    selectedPreview?.brand ??
-    (config.access === "draft" ? draft.trim() : latest?.brand) ??
-    config.brand;
+  const useParent = selectedPreview
+    ? selectedPreview.inherit
+    : config.access === "draft"
+      ? inherit
+      : latest?.inherit;
+  const preview = useParent
+    ? config.organizationBrand
+    : (selectedPreview?.brand ??
+      (config.access === "draft" ? draft.trim() : latest?.brand) ??
+      config.brand);
   const valid =
-    draft.trim().length > 0 && draft.length <= 60 && !/[<>]/.test(draft);
+    inherit ||
+    (draft.trim().length > 0 && draft.length <= 60 && !/[<>]/.test(draft));
 
   return (
     <div className="brand-settings">
@@ -60,7 +77,11 @@ export function BrandSettings({
           <div className="panel-header">
             <div>
               <h2 id="active-brand">Published branding</h2>
-              <p>Currently active in your tenant's staff workspace</p>
+              <p>
+                {config.branchId
+                  ? "Active at this branch"
+                  : "Default for the organization"}
+              </p>
             </div>
             <span className="status status-confirmed">
               <span aria-hidden="true" />
@@ -73,8 +94,15 @@ export function BrandSettings({
           <p className="config-note">
             {activeVersion
               ? `Version ${activeVersion.version}`
-              : "Platform default"}{" "}
-            · Tenant scope
+              : config.branchId
+                ? "No local version"
+                : "Platform default"}{" "}
+            ·{" "}
+            {config.branchId
+              ? config.inherited
+                ? "Inherits organization branding"
+                : "Branch override"
+              : "Organization"}
           </p>
           <div className="config-access">
             <strong>
@@ -114,7 +142,9 @@ export function BrandSettings({
             </strong>
           </div>
           <p className="config-note">
-            Preview changes take effect for staff after publication.
+            {useParent
+              ? "This version follows the organization name, including future changes."
+              : "Preview changes take effect for staff after publication."}
           </p>
         </section>
       </div>
@@ -130,13 +160,33 @@ export function BrandSettings({
             className="config-form"
             onSubmit={(event) => {
               event.preventDefault();
-              if (valid) void change({ brand: draft.trim(), expectedVersion });
+              if (valid)
+                void change(
+                  inherit
+                    ? { inherit: true, expectedVersion }
+                    : { brand: draft.trim(), expectedVersion },
+                );
             }}
           >
+            {config.branchId && (
+              <label className="inherit-choice">
+                <input
+                  type="checkbox"
+                  checked={inherit}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setInherit(event.target.checked);
+                    setPreviewVersion(null);
+                  }}
+                />
+                Use organization branding
+              </label>
+            )}
             <label htmlFor="brand-input">Brand name</label>
             <input
               id="brand-input"
-              value={draft}
+              disabled={busy || inherit}
+              value={inherit ? config.organizationBrand : draft}
               maxLength={60}
               required
               onChange={(event) => {
@@ -170,7 +220,7 @@ export function BrandSettings({
         <div className="panel-header request-header">
           <div>
             <h2 id="config-history-heading">Version history</h2>
-            <p>Review changes to this organization's brand name.</p>
+            <p>Review branding changes for this scope.</p>
           </div>
         </div>
         {config.history.length === 0 ? (
@@ -199,7 +249,12 @@ export function BrandSettings({
                         <strong>Version {revision.version}</strong>
                         {isLatest && <span>Latest version</span>}
                       </td>
-                      <td className="config-brand-cell">{revision.brand}</td>
+                      <td className="config-brand-cell">
+                        {revision.brand}
+                        {revision.inherit && (
+                          <span>Follows organization branding</span>
+                        )}
+                      </td>
                       <td>
                         <span
                           className={`status status-${revision.state === "published" ? "confirmed" : revision.state === "approved" ? "reviewing" : "requested"}`}

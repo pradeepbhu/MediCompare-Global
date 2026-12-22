@@ -9,3 +9,9 @@ dist/
 test-results/
 playwright-report/
 .DS_Store
+.expo/
+.expo-shared/
+*.hprof
+
+/DEMO_CREDENTIALS.local.md
+/DEMO_CREDENTIALS.local.md.*

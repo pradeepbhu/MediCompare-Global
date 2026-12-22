@@ -16,3 +16,5 @@ overrides:
   'multer@<2.5.0': '2.5.0'
   'path-to-regexp@>=8 <8.4.0': '8.4.0'
   'lodash@<4.18.0': '4.18.0'
+  '@expo/fingerprint>minimatch': '11.0.19'
+  'bullmq>semver': '7.8.6'

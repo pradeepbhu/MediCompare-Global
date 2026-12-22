@@ -1,4 +1,5 @@
 import 'reflect-metadata'
+import { StaffEnrollmentController } from "./staff-enrollment"
 import { randomUUID } from 'node:crypto'
 import {
   type ArgumentsHost,
@@ -18,6 +19,9 @@ import { AuthController, AuthService } from './auth'
 import { CatalogController } from './catalog'
 import { CaseController } from './cases'
 import { ConfigController } from './config'
+import { EnrollmentController } from './enrollment'
+import { AccessReviewController } from './access-reviews'
+import { InvitationController } from './invitations'
 import { Database } from './database'
 
 @Controller()
@@ -40,6 +44,10 @@ class HealthController {
     CatalogController,
     CaseController,
     ConfigController,
+    InvitationController,
+    AccessReviewController,
+    EnrollmentController,
+    StaffEnrollmentController,
   ],
   providers: [Database, AuthService],
 })

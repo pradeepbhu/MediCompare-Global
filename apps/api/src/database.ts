@@ -28,13 +28,14 @@ export type Tx = Prisma.TransactionClient
 export interface Scope {
   userId: string
   tenantId: string | null
+  branchId?: string
 }
 
 export async function setCaseScope(tx: Tx, scope: Scope) {
   // Local to this transaction. Always set both attributes on pooled connections.
   const patient = scope.tenantId === null ? scope.userId : ''
   await tx.$queryRaw`SELECT set_config('mc.patient', ${patient}, true),
-    set_config('mc.tenant', ${scope.tenantId ?? ''}, true) AS tenant`
+    set_config('mc.tenant', ${scope.tenantId ?? ''}, true) AS tenant, set_config('mc.case_branch', ${scope.branchId ?? ''}, true) AS branch`
 }
 
 export async function recordCase(tx: Tx, actorId: string, row: Prisma.CareCaseGetPayload<object>) {

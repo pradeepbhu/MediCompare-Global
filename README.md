@@ -1,24 +1,33 @@
 # MediCompare Global
 
-Local synthetic healthcare marketplace and provider workflow. No real records, clinical advice, live inventory, transactions or external messaging. The patient demo is shared. Staff use locally provisioned synthetic credentials. Keep all processes on loopback.
+Local synthetic healthcare marketplace and provider workflow. No real records, clinical advice, live inventory, transactions or external messaging. Shared patient history is read only. Individual accounts can submit requests. Staff use locally provisioned synthetic credentials. Keep all processes on loopback.
 
 ## Start on a development machine
 
 Use Node 24 or 26, pnpm 10.20.0 and a non-root OS account. Tested locally on macOS arm64 with Node 26.12.0. When pnpm is absent, substitute `npx -y pnpm@10.20.0` for the leading `pnpm` in each command.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm db:setup
+pnpm install --frozen-lockfile # fresh checkout only
+pnpm setup:local
+pnpm demo:accounts
 pnpm dev
 ```
 
-Bootstrap writes an ignored apps/api/.env with a random local migration password and stores the embedded database under .local. Existing environment files are preserved. The database listens on 127.0.0.1 port 55432. Prisma generates its client, deploys migrations and seeds synthetic records. Stop dev with Ctrl+C and use `pnpm db:stop` to stop the database. Restart with `pnpm db:start`. For deliberate replacement of this disposable database only, stop all app processes, keep the database running and use `RESET_LOCAL_DEMO=yes pnpm db:reset`. Do not run reset on valuable data.
+For an existing installation follow [resume instructions](SETUP.md). Start both Metro servers with `pnpm mobile` in another terminal and verify with `pnpm healthcheck`. See [environment](ENVIRONMENT.md), [local services](INFRASTRUCTURE.md) and [troubleshooting](TROUBLESHOOTING.md).
+
+Fresh bootstrap writes an ignored apps/api/.env with a random local migration password and stores the embedded database under .local. Existing environment files are preserved. The database listens on 127.0.0.1 port 55432. Prisma generates its client, deploys migrations and seeds synthetic records. Stop dev with Ctrl+C and use `pnpm db:stop` to stop the database. Restart with `pnpm db:start`. For deliberate replacement of this disposable database only, stop all app processes, keep the database running and use `RESET_LOCAL_DEMO=yes pnpm db:reset`. Do not run reset on valuable data.
 
 ## Local staff sign-in
 
 Run `pnpm staff:code delhi` in a private interactive terminal. Without a global pnpm installation, use `npx -y pnpm@10.20.0 staff:code delhi`. Enter the account, generated password and current code in the staff workspace. Use each code once. If a code has already been used, wait for the next 30-second interval and run the command again.
 
-Available accounts are `delhi`, `lucknow`, `dubai`, `delhi-reviewer` and `regional`. The regional account can switch between Indigo Grove Health and Asterwind Care. The reviewer has branding privileges only. Both factors come from the same local fixture for testing. Keep the terminal output, key and generated files private. Never use these fixtures for real users.
+Available accounts are `delhi`, `lucknow`, `dubai`, `delhi-reviewer` and `regional`. The separate `delhi-admin` account manages invitations. Invitations go to provisioned staff inside the workspace. Before acceptance use cancellation. After acceptance open Access reviews to retain or revoke that coordinator. Revocation ends sessions for this organization. Reinstatement is unavailable. The regional account can switch between Indigo Grove Health and Asterwind Care. The reviewer has branding privileges only. Both factors come from the same local fixture for testing. Keep the terminal output, key and generated files private. Never use these fixtures for real users.
+
+## Individual patient sign-in
+
+Guests can open a provider name on any result to compare public profiles. Choose My care for [local signup and recovery](SETUP.md) or use the [demo roster](DEMO_ACCOUNTS.md). Live social sign-in is disabled.
+
+Run `pnpm patient:code` in a private terminal and use the displayed local account, password and current single-use code in My care. Only synthetic data is permitted. Sign in before requesting care to keep the request separate from the shared demo. Sign out after use. Sign out on all devices revokes active sessions for this individual account. Neither fixture verifies a real person.
 
 ## Try the workflow
 

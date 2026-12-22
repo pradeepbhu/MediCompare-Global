@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { setTimeout as pause } from "node:timers/promises";
+import { TOTP } from "otpauth";
 import { staffLogin } from "./staff";
 import { test, expect, type Page } from "@playwright/test";
 
@@ -48,17 +51,65 @@ test("direct request, provider review, patient withdrawal and loss of staff acce
   page,
   context,
 }) => {
+  test.setTimeout(120000);
   await searchDelhi(page);
+  if (new URL(page.url()).origin !== "http://127.0.0.1:3000")
+    throw Error("Local marketplace required");
+  await page.locator(".compare-control").first().click();
+  await page.locator(".compare-control").last().click();
+  const comparison = new URL(page.url()).searchParams.get("compare");
+  expect(comparison?.split(",")).toHaveLength(2);
   await page
     .getByRole("button", { name: "Request appointment" })
     .first()
     .click();
   const dialog = page.getByRole("dialog");
-  const submit = dialog.getByRole("button", {
-    name: "Send request as demo patient",
+  const guestSubmit = dialog.getByRole("button", {
+    name: "Sign in to send request",
   });
-  await expect(submit).toBeDisabled();
+  await expect(guestSubmit).toBeDisabled();
   await dialog.getByRole("checkbox").check();
+  await guestSubmit.click();
+  await expect(
+    dialog.getByRole("heading", { name: "Sign in securely" }),
+  ).toBeVisible();
+  const account = "patient-local";
+  const { secret, password } = JSON.parse(
+    readFileSync(".local/patient.json", "utf8"),
+  )[account];
+  let submitted = false;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/v1/cases") && request.method() === "POST")
+      submitted = true;
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await dialog.getByLabel("Patient account", { exact: true }).fill(account);
+    await dialog.getByLabel("Password", { exact: true }).fill(password);
+    await dialog
+      .getByLabel("Authenticator code")
+      .fill(new TOTP({ secret }).generate());
+    const pending = page.waitForResponse((r) =>
+      r.url().endsWith("/v1/auth/patient"),
+    );
+    await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+    const response = await pending;
+    if (response.status() === 401 && !attempt) {
+      await pause(30200 - (Date.now() % 30000));
+      continue;
+    }
+    expect(response.status()).toBe(201);
+    break;
+  }
+  await expect(
+    dialog.getByRole("heading", { name: "Request care directly" }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("checkbox")).toBeChecked();
+  await expect(
+    dialog.getByLabel("Your current city / origin").locator("option:checked"),
+  ).toHaveText(/Delhi/);
+  expect(new URL(page.url()).searchParams.get("compare")).toBe(comparison);
+  expect(submitted).toBe(false);
+  const submit = dialog.getByRole("button", { name: "Send direct request" });
   const created = page.waitForResponse(
     (r) => r.url().endsWith("/v1/cases") && r.request().method() === "POST",
   );

@@ -74,3 +74,11 @@ Future work introduces legal entities, departments, teams, cost centers, reporti
 - Patient withdrawal removes the care request from future provider reads.
 - Verify cross-tenant access denial, patient isolation, membership revocation and connection reuse in integration tests before advancing the foundation gate.
 - Legal entities, reporting delegation, branch-restricted staff, partner sharing and the organization chart require subsequent schema, API and authorization tests.
+
+## Local onboarding checkpoint · 2026-12-20
+
+An organization administrator can invite an eligible existing coordinator of another organization. Acceptance adds an independent membership. It does not transfer ownership or combine case lists. Staff must explicitly switch active organization.
+
+## Access and identity · 2026-12-21
+
+Access reviews cover accepted coordinator grants in one active organization. Revocation leaves all other organizations intact and does not change ownership or reporting relationships.

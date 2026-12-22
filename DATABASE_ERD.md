@@ -33,3 +33,31 @@ PostgreSQL enforces row-level security on `CareCase`, `ConfigRevision` and `Even
 The event and audit tables use logical identifiers so records can survive fixture removal. [Runtime grants](infra/runtime-grants.sql) permit `mc_api` to append audit events and enqueue outbox events matching a scoped case version and status. The API has no read grant on either event table. Outbox row policies restrict `mc_worker` to its selected tenant. The worker has no access to staff credentials, sessions or cases. The migration owner retains outbox maintenance access.
 
 The API checks staff credentials and can update only the replay counter on that table. The latest accepted code step advances atomically with session issuance and audit insertion. Switching revokes the previous session and inserts a new one in a single transaction.
+
+## Local onboarding checkpoint · 2026-12-20
+
+Organization 1 → many StaffInvitation. User 1 → many issued invitations and User 1 → many received invitations. Acceptance creates one Membership for the organization and recipient through a database trigger. Membership.teamAdmin defaults to false.
+
+## Access and identity · 2026-12-21
+
+An accepted StaffInvitation links to at most one Membership through invitationId. A User may have one PatientCredential keyed by userId. A patient session has no membership.
+
+
+## Local identity and directory checkpoint · 2026-12-21
+
+Migrations 9–11 extend User → PatientCredential → PatientIdentity. A provider and subject identify one linked account. Each patient has at most one identity per provider. Branch → CaseRole → StaffInvitation → Membership uses tenant-qualified references and case visibility policies.
+
+
+## Invited staff enrollment · 2026-12-21
+
+Migration 12 adds StaffCredential.recoveryHashes (text array, empty for fixtures). reserve_staff reserves one unique synthetic User. pair_staff accepts the bound StaffInvitation through its existing trigger and inserts one credential. Recovery rotates credential material and revokes all User sessions. No direct User or Membership write grant was added to the API.
+
+
+## Coordinator access history · 2026-12-21
+
+Migration 13 indexes AuditEvent by tenantId, action and descending createdAt. The access_history function associates known invitation and membership action keys with the selected grant. No audit rows are rewritten.
+
+
+## Branch role permissions and retirement · 2026-12-21
+
+Migration 14 backfills CaseRole.permissions from canReview and enforces agreement between the canonical array and the compatibility flag. The migration owner backfills under an exclusive table lock and restores forced row-level security before commit. Migration 15 adds nullable CaseRole.retiredAt. StaffInvitation and Membership references survive retirement. The insert guard and retirement policy serialize conflicting operations.

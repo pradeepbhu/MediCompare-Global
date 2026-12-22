@@ -12,9 +12,12 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "ts-node prisma/seed.ts",
-    "openapi": "ts-node src/openapi.ts"
+    "openapi": "ts-node src/openapi.ts",
+    "db:patient": "ts-node prisma/patient.ts",
+    "db:admin": "ts-node prisma/admin.ts"
   },
   "dependencies": {
+    "@medicompare/config": "workspace:*",
     "@nestjs/common": "11.2.14",
     "@nestjs/core": "11.2.14",
     "@nestjs/platform-express": "11.2.14",
@@ -23,10 +26,11 @@
     "class-transformer": "0.5.1",
     "class-validator": "0.14.2",
     "dotenv": "16.6.1",
+    "jose": "^6.3.1",
+    "libphonenumber-js": "1.13.19",
+    "otpauth": "9.4.1",
     "reflect-metadata": "0.2.2",
-    "rxjs": "7.8.2",
-    "@medicompare/config": "workspace:*",
-    "otpauth": "9.4.1"
+    "rxjs": "7.8.2"
   },
   "devDependencies": {
     "@types/express": "5.0.5",

@@ -54,7 +54,7 @@ The API has no read access to audit or outbox history. The worker cannot query s
 
 ## Production security work
 
-Before handling real data, replace shared patient access and local staff provisioning with verified identity, independent authenticator enrollment, access reviews and recovery. Establish TLS, secure cookie and CSRF controls or an equivalent reviewed token design, and a tested Content Security Policy. Use managed secrets with rotation and encrypted database/storage/backups. The current local database owner is also the application role. Separate migration ownership and runtime API/worker permissions, extend isolation to each sensitive table, protect audit records and apply least privilege.
+Before handling real data, replace shared patient access and local staff provisioning with verified identity, independent authenticator enrollment, access reviews and recovery. Establish TLS, secure cookie and CSRF controls or an equivalent reviewed token design, and a tested Content Security Policy. Use managed secrets with rotation and encrypted database/storage/backups. Migration ownership is separate from mc_api and mc_worker. Review runtime permissions, extend isolation to each sensitive table, protect audit records and apply least privilege.
 
 Extend application protection with per-identity and per-route throttling, abuse detection, dependency and secret scanning, redacted structured logs, alerting, health checks and a documented incident-response process. Restrict sensitive exports and design retention/deletion, consent-grant and caregiver delegation workflows. Validate backup restoration and recovery objectives through drills. Document country-specific data and care obligations with qualified reviewers.
 
@@ -65,3 +65,29 @@ Production launch requires independent security, legal, clinical and operational
 ## Reporting a suspected security issue
 
 For this local development repository, privately share the affected module, reproduction using synthetic fixtures, approximate time and sanitized request ID with the project maintainer. Avoid disclosing active tokens, credentials or medical details. Revoke affected sessions and preserve relevant audit records for investigation. A production incident contact, severity classification and response process must be established before a pilot.
+
+## Access and identity · 2026-12-21
+
+The runtime API cannot directly edit memberships. Only accepted read-level coordinators are reviewable. The worker has no review function or patient credential access. Local synthetic patient credentials use the same encrypted factor format as staff. Both factors come from one private fixture, so independent enrollment remains pending.
+
+
+## Local identity and directory checkpoint · 2026-12-21
+
+Codes are development-only local files. Restrict them to the current user. Challenges expire in five minutes with five attempts and grants in two minutes. They live in one API process. Restarting loses pending proofs. Shared deployment requires atomic shared expiry and throttling. Pairing and recovery codes, tokens, credentials and OTP files must stay out of traces, screenshots and logs. The sandbox has no assurance of real identity. Live callbacks and external delivery remain disabled.
+
+
+## Invited staff enrollment · 2026-12-21
+
+Only local synthetic new- accounts participate. A pending handle confers no access. The local terminal stands in for recipient delivery and anyone with local inbox access can claim a pending invitation. Never enable this mechanism for real staff. Challenges and pairing proofs expire after five minutes, allow five attempts and live in one API process. A crash can leave expired files that the reader rejects. Do not log response bodies, credentials or pairing keys.
+
+A database transaction consumes the original invitation, checks the issuing administrator through the existing activation trigger, creates the scoped membership, stores the sealed authenticator and records the event. Recovery requires an active invited membership. Under the credential row lock, only a matching recovery digest permits rotation, invalidation of all other recovery codes and account-wide session revocation. Credential rotation and audit commit together. Production requires durable throttling, approved delivery, identity verification and an independently reviewed lost-factor process.
+
+
+## Coordinator access history · 2026-12-21
+
+The access_history database function checks the live administrator session, selected organization, accepted invitation and coordinator membership. It projects only allowlisted event names and times. The runtime has no general AuditEvent read grant. Tests exercise foreign session and tenant mismatch directly against the function.
+
+
+## Branch role permissions and retirement · 2026-12-21
+
+The branch role and tenant come from the active staff membership. The API requires case.read plus the requested action. Existing membership read-only restrictions still apply. A restrictive PostgreSQL update policy independently checks the role against the tenant and branch in transaction-local context. The application remains responsible for supplying authenticated context. Retirement uses a tenant-bound update policy and column-specific grants. A database trigger locks active role rows when issuing invitations. Retired role identifiers cannot create new invitations. No arbitrary permission expressions are evaluated.

@@ -7,3 +7,21 @@ Recheck availability on resume. Prefer Astra 6.3 xhigh for isolation design and 
 ## Identity checkpoint
 
 The model list was rechecked on resume. The parent stayed on its session model. The API and database authentication work used gpt-6.3-astra high. The ERP interface used gpt-6.2-sol high. Following the interruption, new agents resumed the existing files with the same model assignments. The parent handled runtime role grants, cross-app tests, review and checkpointing.
+
+## Local onboarding checkpoint · 2026-12-20
+
+The parent retained its session model and integrated the database, API and tests. Service lifecycle work used gpt-6.3-astra high. Container definitions, native apps and invitation UI used separate gpt-6.2-sol high assignments.
+
+## Access and identity · 2026-12-21
+
+The prior Astra API and Sol ERP and Docker assignments stopped at their usage limit. The parent inspected the retained files, finished the migration and UI, and continued integration locally without new agent assignments or paid upgrades.
+
+
+## Local identity and directory checkpoint · 2026-12-21
+
+The parent session integrated the recovered work. Sol 6.2 handled guest/mobile changes at medium reasoning and fixture work at high reasoning. The interrupted provider interface was recovered in place. No automatic parent switch or paid service was used.
+
+
+## Invited staff enrollment · 2026-12-21
+
+An isolated ERP UI agent worked against the staff pairing contract. The parent implemented persistence, API, integration tests, container verification and documentation. No model switch was requested for this increment.

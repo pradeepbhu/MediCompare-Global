@@ -1,6 +1,6 @@
 # Development and recovery runbook
 
-Use README.md for the embedded cluster. Docker Compose is an alternate path. Stop embedded PostgreSQL first. Supply separate random hex PG_ADMIN_PASSWORD and PG_APP_PASSWORD via a private shell environment. Run `docker compose -f infra/compose.yaml up -d --wait`. Create apps/api/.env from the example with the application password. Run the API package db:generate, db:migrate and db:seed commands with pnpm --filter @medicompare/api. Next run `node scripts/runtime-roles.mjs --compose` with PG_ADMIN_PASSWORD in the shell, then run pnpm dev. Stop with `docker compose -f infra/compose.yaml down`. The optional queue profile is reserved for future BullMQ use. Do not mix embedded lifecycle scripts with Compose. Docker was unavailable on the initial host.
+Use [local setup](SETUP.md) and [environment](ENVIRONMENT.md) for the verified embedded path. The [isolated Compose stack](infra/CONTAINERS.md) uses separate volumes and credentials. Use the named local Colima context and retain all named volumes. Check PROGRESS.md for verified results. The older infra/compose.yaml is a database-only alternative with an optional queue profile. Keep each environment separate. Preserve the staff encryption key alongside separately protected credential backups. Redis and MinIO recovery remain untested.
 
 ## Backup and recovery
 

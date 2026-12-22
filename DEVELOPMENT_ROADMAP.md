@@ -6,7 +6,7 @@ The user phase numbers below refine the master specification's grouped gates. Al
 |---|---|---|
 | 0 Requirements | 0 | Reconcile risk, scope, fixtures and accessible design evidence |
 | 1 Infrastructure | 1 | CI on clean host, toolchain, shared components, local services |
-| 2 Tenancy | 1 | Real identity, MFA, invitation and revocation, dynamic permissions, isolation across all stores |
+| 2 Tenancy | 1 | Verified real patient identity, verified staff delivery and lost-factor review, permissions beyond branch case read and review, isolation across all stores |
 | 3 Admin | 1, 7 | Persistent configuration, audited preview, split approval, rollback, legal floors |
 | 4 Marketplace | 2 | Provider onboarding, credentials, directory, content, SEO and geo hierarchy |
 | 5 Comparison | 2 | Search indexing, maps, payer validity, localizations, cost parity and device checks |

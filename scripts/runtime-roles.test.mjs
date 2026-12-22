@@ -40,6 +40,8 @@ for (const service of ["api", "worker"]) {
           'DELETE FROM "Session" WHERE false',
           'UPDATE "Membership" SET active=true WHERE false',
           'DELETE FROM "CareCase" WHERE false',
+          'UPDATE "PatientCredential" SET "sealedSecret"="sealedSecret" WHERE false',
+          'UPDATE "Membership" SET "reviewedAt"=null WHERE false',
           'UPDATE "StaffCredential" SET salt=salt WHERE false',
         ];
         if (service === "api") {
@@ -49,13 +51,17 @@ for (const service of ["api", "worker"]) {
             'UPDATE "CareCase" SET "tenantId"="tenantId" WHERE false',
             'UPDATE "ConfigRevision" SET brand=brand WHERE false',
           );
-          for (const table of ["ConfigRevision", "CareCase"])
+          for (const table of ["ConfigRevision", "CareCase", "StaffInvitation"])
             assert.equal(
               (await client.query('SELECT 1 FROM "' + table + '" LIMIT 1'))
                 .rowCount,
               0,
             );
         } else {
+          denied.push(
+            'SELECT * FROM "PatientCredential" LIMIT 0',
+            "SELECT public.review_coordinator(NULL,NULL,NULL,false)",
+          );
           assert.equal(
             (await client.query('SELECT id FROM "OutboxEvent" LIMIT 1'))
               .rowCount,

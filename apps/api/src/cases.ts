@@ -86,9 +86,12 @@ const permissions: Record<Actor['user']['role'], Action[]> = {
   STAFF: ['case.read', 'case.review'],
 }
 function authorize(actor: Actor, action: Action): Prisma.CareCaseWhereInput {
+  if ((actor.sharedDemo || actor.caseReadOnly) && action !== 'case.read')
+    throw new ForbiddenException()
   if (!permissions[actor.user.role].includes(action)) throw new ForbiddenException()
   if (actor.user.role === 'PATIENT') return { patientId: actor.userId }
-  if (!actor.tenantId || actor.configAccess === 'review') throw new ForbiddenException()
+  if (actor.teamAdmin || !actor.tenantId || actor.configAccess === 'review')
+    throw new ForbiddenException()
   return { tenantId: actor.tenantId, revokedAt: null }
 }
 
@@ -113,9 +116,20 @@ export class CaseController {
     action: Action,
     perform: (tx: Tx, actor: Actor, where: Prisma.CareCaseWhereInput) => Promise<T>,
   ) {
-    const actor = await this.auth.actor(header)
-    const where = authorize(actor, action)
     return this.db.$transaction(async (tx) => {
+      const { actor } = await this.auth.session(header, tx)
+      const where = authorize(actor, action)
+      if (actor.caseRoleId) {
+        if (!actor.tenantId) throw new ForbiddenException()
+        await tx.$queryRaw`SELECT set_config('mc.case_role',${actor.caseRoleId},true)`
+        const role = await tx.caseRole.findUnique({
+          where: { id: actor.caseRoleId, tenantId: actor.tenantId },
+        })
+        if (!role || !role.permissions.includes('case.read') || !role.permissions.includes(action))
+          throw new ForbiddenException()
+        actor.branchId = role.branchId
+        where.offer = { branchId: role.branchId }
+      }
       await setCaseScope(tx, actor)
       return perform(tx, actor, where)
     })

@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import { after, before, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { TOTP } from 'otpauth'
@@ -51,7 +51,8 @@ async function staffFixture(template: string) {
       name: 'Isolated staff',
       role: 'STAFF',
       memberships: {
-        create: source.memberships.map(({ tenantId, configAccess, createdAt }) => ({
+        create: source.memberships.map(({ tenantId, configAccess, createdAt, teamAdmin }) => ({
+          teamAdmin,
           tenantId,
           configAccess,
           createdAt,
@@ -130,6 +131,12 @@ after(async () => {
     if (auth) await request('DELETE', '/auth/session', auth)
   if (staffIds.length) {
     const userId = { in: staffIds }
+    const tenants = await db.membership.findMany({ where: { userId, teamAdmin: true } })
+    for (const { tenantId } of tenants)
+      await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT set_config('mc.invite_tenant',${tenantId},true)`
+        await tx.staffInvitation.deleteMany({ where: { issuerId: userId } })
+      })
     await db.session.deleteMany({ where: { userId } })
     await db.membership.deleteMany({ where: { userId } })
     await db.user.deleteMany({ where: { id: userId } })
@@ -232,7 +239,7 @@ test('concurrent retries create once, scoped queue and transitions, revocation a
   )
   assert.ok((await queue(delhi)).some((i) => i.id === id))
   for (const auth of [other, lucknow]) assert.ok(!(await queue(auth)).some((i) => i.id === id))
-  assert.equal((await update(id, other, 'WITHDRAWN')).status, 404)
+  assert.equal((await update(id, other, 'WITHDRAWN')).status, 403)
   assert.equal((await update(id, lucknow, 'REVIEWING')).status, 404)
   assert.equal((await update(id, delhi, 'WITHDRAWN')).status, 403)
   assert.equal((await update(id, token, 'REVIEWING')).status, 403)
@@ -546,4 +553,679 @@ test('account-wide logout includes other memberships and cannot race a rotation 
     1,
   )
   assert.equal((await request('GET', '/auth/session', lucknow)).status, 200)
+})
+
+test('team administrators cannot see cases; invitations are recipient-bound, expiring, revocable and single-use', async () => {
+  const admin = await signIn('delhi-admin')
+  const { staff, login } = await staffFixture('dubai')
+  const { token: recipient } = (await (
+    await request('POST', '/auth/login', undefined, login)
+  ).json()) as { token: string }
+  const tenantId = (await db.membership.findFirstOrThrow({ where: { user: { account: 'delhi' } } }))
+    .tenantId
+  const invite = () => request('POST', '/invitations', admin, { account: staff.account })
+  const get = async (auth: string) => {
+    const res = await request('GET', '/invitations', auth)
+    assert.equal(res.status, 200)
+    const { items } = (await res.json()) as {
+      items: { account: string; id: string; status: string }[]
+    }
+    return items.filter((i) => i.account === staff.account)
+  }
+  for (const resource of ['/cases', '/config'])
+    assert.equal((await request('GET', resource, admin)).status, 403)
+  assert.equal((await request('GET', '/invitations', token)).status, 403)
+  assert.equal(
+    (await request('POST', '/invitations', delhi, { account: staff.account })).status,
+    403,
+  )
+  assert.equal(
+    (await request('POST', '/invitations', admin, { account: staff.account, teamAdmin: true }))
+      .status,
+    400,
+  )
+  assert.deepEqual(
+    (await Promise.all([invite(), invite()])).map((r) => r.status).sort(),
+    [201, 409],
+  )
+  const first = (await get(recipient))[0]!
+  assert.equal(first.status, 'pending')
+  assert.equal((await get(admin))[0]?.id, first.id)
+  assert.deepEqual(await get(lucknow), [])
+  assert.equal(await db.staffInvitation.count(), 0)
+  const accept = (id: string, who = recipient) =>
+    request('POST', '/invitations/' + id + '/accept', who)
+  const revoke = (id: string) => request('DELETE', '/invitations/' + id, admin)
+  assert.equal((await accept(first.id, lucknow)).status, 404)
+  assert.equal((await revoke(first.id)).status, 204)
+  assert.equal((await accept(first.id)).status, 404)
+  assert.equal((await invite()).status, 201)
+  const expired = (await get(recipient))[0]!
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('mc.invite_tenant',${tenantId},true)`
+    await tx.staffInvitation.update({
+      where: { id: expired.id },
+      data: { createdAt: new Date(Date.now() - 60000), expiresAt: new Date(Date.now() - 30000) },
+    })
+  })
+  assert.equal((await accept(expired.id)).status, 404)
+  assert.equal((await get(recipient)).find((i) => i.id === expired.id)?.status, 'expired')
+  assert.equal((await invite()).status, 201)
+  const last = (await get(recipient))[0]!
+  assert.deepEqual(
+    (await Promise.all([accept(last.id), accept(last.id)])).map((r) => r.status).sort(),
+    [204, 404],
+  )
+  assert.equal((await revoke(last.id)).status, 404)
+  const member = await db.membership.findUniqueOrThrow({
+    where: { userId_tenantId: { userId: staff.id, tenantId } },
+  })
+  assert.equal(member.teamAdmin, false)
+  assert.equal(member.configAccess, 'read')
+  const switched = await request('POST', '/auth/switch', recipient, { membershipId: member.id })
+  assert.equal(switched.status, 201)
+  const { token: next } = (await switched.json()) as { token: string }
+  assert.ok((await queue(next)).every((i) => i.destination === 'Delhi'))
+  assert.equal((await invite()).status, 409)
+  assert.equal(
+    await db.auditEvent.count({ where: { action: 'invitation.accepted.' + last.id, tenantId } }),
+    1,
+  )
+})
+
+test('review is scoped to accepted grants, serialized, audited and revokes only target sessions', async () => {
+  const admin = await signIn('delhi-admin')
+  const { staff, login } = await staffFixture('dubai')
+  const { token: original } = (await (
+    await request('POST', '/auth/login', undefined, login)
+  ).json()) as { token: string }
+  const home = staff.memberships[0]!
+  const sibling = randomBytes(32).toString('base64url')
+  await db.session.create({
+    data: {
+      userId: staff.id,
+      membershipId: home.id,
+      expiresAt: new Date(Date.now() + 120000),
+      digest: createHash('sha256').update(sibling).digest('hex'),
+    },
+  })
+  const { staff: foreign, login: otherLogin } = await staffFixture('lucknow')
+  await db.membership.update({
+    where: { id: foreign.memberships[0]!.id },
+    data: { teamAdmin: true },
+  })
+  const { token: outsider } = (await (
+    await request('POST', '/auth/login', undefined, otherLogin)
+  ).json()) as { token: string }
+  const path = '/access-reviews'
+  const list = async (who: string) => {
+    const result = await request('GET', path, who)
+    assert.equal(result.status, 200)
+    const { items } = (await result.json()) as {
+      items: {
+        account: string
+        id: string
+        active: boolean
+        history: { kind: string; occurred: string }[]
+        reviewedAt: string | null
+        revokedAt: string | null
+      }[]
+    }
+    return items.find((row) => row.account === staff.account)
+  }
+  for (const who of [token, delhi, original])
+    assert.equal((await request('GET', path, who)).status, 403)
+  assert.equal((await request('GET', path)).status, 401)
+  assert.equal(
+    (await request('POST', '/invitations', admin, { account: staff.account })).status,
+    201,
+  )
+  assert.equal(await list(admin), undefined)
+  const inbox = (await (await request('GET', '/invitations', original)).json()) as {
+    items: { id: string }[]
+  }
+  assert.equal(
+    (await request('POST', '/invitations/' + inbox.items[0]!.id + '/accept', original)).status,
+    204,
+  )
+  const row = (await list(admin))!
+  assert.equal(row.reviewedAt, null)
+  assert.equal(await list(outsider), undefined)
+  const { token: joined } = (await (
+    await request('POST', '/auth/switch', original, { membershipId: row.id })
+  ).json()) as { token: string }
+  assert.equal((await request('GET', '/cases', joined)).status, 200)
+  const url = path + '/' + row.id
+  const retain = { decision: 'retain', reviewedAt: null }
+  const seeded = await db.membership.findFirstOrThrow({ where: { user: { account: 'delhi' } } })
+  assert.equal((await request('POST', path + '/' + seeded.id, admin, retain)).status, 404)
+  assert.equal((await request('POST', url, outsider, retain)).status, 404)
+  assert.equal((await request('POST', url, joined, retain)).status, 403)
+  for (const invalid of [
+    { decision: 'retain' },
+    { ...retain, decision: 'promote' },
+    { ...retain, tenantId: seeded.tenantId },
+    { ...retain, reviewedAt: 'invalid' },
+  ])
+    assert.equal((await request('POST', url, admin, invalid)).status, 400)
+  const race = async (body: object) =>
+    assert.deepEqual(
+      (await Promise.all([1, 2].map(() => request('POST', url, admin, body))))
+        .map((r) => r.status)
+        .sort(),
+      [204, 409],
+    )
+  await race(retain)
+  const reviewed = (await list(admin))!
+  assert.ok(reviewed.reviewedAt)
+  assert.equal((await request('POST', url, admin, { ...retain, decision: 'revoke' })).status, 409)
+  assert.equal((await request('GET', '/cases', joined)).status, 200)
+  await race({ decision: 'revoke', reviewedAt: reviewed.reviewedAt })
+  const end = (await list(admin))!
+  assert.equal(end.active, false)
+  assert.ok(end.revokedAt)
+  assert.deepEqual(
+    end.history.map((e) => e.kind),
+    ['revoked', 'retained', 'accepted', 'invited'],
+  )
+  for (const event of end.history) {
+    assert.deepEqual(Object.keys(event).sort(), ['kind', 'occurred'])
+    assert.ok(Number.isFinite(Date.parse(event.occurred)))
+  }
+  const foreignHistory = await app.get(Database).$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('mc.invite_tenant',${seeded.tenantId},true)`
+    const digest = createHash('sha256').update(outsider).digest('hex')
+    return tx.$queryRaw`SELECT * FROM public.access_history(${digest},${row.id}::uuid)`
+  })
+  assert.deepEqual(foreignHistory, [])
+  assert.equal((await request('GET', '/cases', joined)).status, 401)
+  assert.equal((await request('GET', '/cases', sibling)).status, 200)
+  assert.equal(
+    (await request('POST', '/auth/switch', sibling, { membershipId: row.id })).status,
+    403,
+  )
+  assert.equal(await db.session.count({ where: { membershipId: row.id, revokedAt: null } }), 0)
+  for (const decision of ['retained', 'revoked'])
+    assert.equal(
+      await db.auditEvent.count({
+        where: { tenantId: seeded.tenantId, action: 'membership.' + decision + '.' + row.id },
+      }),
+      1,
+    )
+})
+
+test('individual patient factors prevent replay, staff login and shared demo access', async () => {
+  const account = (await db.user.findUniqueOrThrow({ where: { id: patientId } })).account
+  const factors = syntheticFactors()
+  await db.patientCredential.create({ data: await prepareCredential(patientId, factors) })
+  const input = {
+    account,
+    password: factors.password,
+    code: new TOTP({ secret: factors.secret }).generate(),
+  }
+  assert.equal((await request('POST', '/auth/demo', undefined, { account })).status, 400)
+  assert.equal((await request('POST', '/auth/login', undefined, input)).status, 401)
+  const sign = () => request('POST', '/auth/patient', undefined, input)
+  const attempts = await Promise.all([sign(), sign()])
+  assert.deepEqual(attempts.map((a) => a.status).sort(), [201, 401])
+  const session = (await attempts.find((a) => a.ok)!.json()) as {
+    token: string
+    membershipId: string | null
+    memberships: unknown[]
+  }
+  assert.equal(session.membershipId, null)
+  assert.deepEqual(session.memberships, [])
+  const key = randomUUID()
+  const res = await request('POST', '/cases', session.token, details(), key)
+  assert.equal(res.status, 201)
+  const { id } = (await res.json()) as { id: string }
+  assert.ok((await queue(session.token)).some((c) => c.id === id))
+  assert.ok(!(await queue(other)).some((c) => c.id === id))
+  assert.equal((await update(id, other, 'WITHDRAWN')).status, 403)
+  assert.equal((await request('GET', '/access-reviews', session.token)).status, 403)
+  assert.equal((await request('DELETE', '/auth/sessions', other)).status, 403)
+  assert.equal((await request('DELETE', '/auth/sessions', session.token)).status, 204)
+  assert.equal((await request('GET', '/cases', session.token)).status, 401)
+  assert.equal((await request('GET', '/cases', token)).status, 401)
+  assert.equal((await request('GET', '/cases', other)).status, 200)
+  assert.equal(
+    await db.auditEvent.count({ where: { actorId: patientId, action: 'auth.logout_all' } }),
+    1,
+  )
+})
+
+test('shared history and scoped observers reject direct writes', async () => {
+  assert.equal((await request('POST', '/cases', other, details(), randomUUID())).status, 403)
+  const { staff, login } = await staffFixture('delhi')
+  await db.membership.update({
+    where: { id: staff.memberships[0]!.id },
+    data: { caseReadOnly: true, configAccess: 'read' },
+  })
+  const res = await request('POST', '/auth/login', undefined, login)
+  assert.equal(res.status, 201)
+  const { token: observer } = (await res.json()) as { token: string }
+  const items = await queue(observer)
+  assert.ok(items.length > 0 && items.every((i) => i.destination === 'Delhi'))
+  assert.equal((await update(items[0]!.id, observer, 'REVIEWING')).status, 403)
+  assert.equal((await request('GET', '/access-reviews', observer)).status, 403)
+})
+
+test('local signup, authenticator confirmation, recovery rotation and session invalidation', async () => {
+  const { readFileSync, existsSync } = await import('node:fs')
+  const email = randomUUID() + '@example.test'
+  const password = randomBytes(18).toString('hex')
+  const post = (name: string, data: object) => request('POST', '/auth/' + name, undefined, data)
+  const input = { email, password, consent: true }
+  for (const invalid of [
+    { ...input, role: 'STAFF' },
+    { ...input, consent: false },
+    { ...input, email: 'no-address' },
+  ])
+    assert.equal((await post('register', invalid)).status, 400)
+  const registration = await post('register', input)
+  assert.equal(registration.status, 201)
+  const { challengeId } = (await registration.json()) as { challengeId: string }
+  const path = '../../.local/otp/' + challengeId + '.json'
+  const { code } = JSON.parse(readFileSync(path, 'utf8'))
+  const verify = () => post('verify', { challengeId, code })
+  assert.equal(
+    (await post('verify', { challengeId, code: code === '000000' ? '111111' : '000000' })).status,
+    401,
+  )
+  const verified = await verify()
+  assert.equal(verified.status, 201)
+  assert.equal(existsSync(path), false)
+  assert.equal((await verify()).status, 401)
+  type Setup = { secret: string; enrollmentId: string }
+  const setup = (await verified.json()) as Setup
+  const step = (s: Setup) =>
+    new TOTP({ secret: s.secret }).generate({ timestamp: Date.now() - 30000 })
+  const enroll = (s: Setup) => post('enroll', { enrollmentId: s.enrollmentId, code: step(s) })
+  assert.equal(await db.user.count({ where: { account: email } }), 0)
+  const confirmed = await enroll(setup)
+  assert.equal(confirmed.status, 201)
+  const user = await db.user.findUniqueOrThrow({ where: { account: email } })
+  try {
+    assert.equal(user.role, 'PATIENT')
+    assert.equal((await enroll(setup)).status, 401)
+    const { recoveryCodes } = (await confirmed.json()) as { recoveryCodes: string[] }
+    assert.equal(new Set(recoveryCodes).size, 8)
+    const cred = await db.patientCredential.findUniqueOrThrow({ where: { userId: user.id } })
+    assert.ok(cred.emailVerifiedAt && cred.consentedAt && cred.consentVersion === 'local-v1')
+    assert.ok(recoveryCodes.every((value) => !JSON.stringify(cred).includes(value)))
+    const login = (s: Setup, pw: string) =>
+      post('patient', {
+        account: email,
+        password: pw,
+        code: new TOTP({ secret: s.secret }).generate(),
+      })
+    const signed = await login(setup, password)
+    assert.equal(signed.status, 201)
+    const { token: before } = (await signed.json()) as { token: string }
+    const replacement = randomBytes(24).toString('hex')
+    const recover = () =>
+      post('recover', { email, password: replacement, recoveryCode: recoveryCodes[0] })
+    const a = await recover(),
+      b = await recover()
+    assert.equal(a.status, 201)
+    assert.equal(b.status, 201)
+    assert.equal((await request('GET', '/auth/session', before)).status, 200)
+    const next = (await a.json()) as Setup
+    assert.equal((await enroll(next)).status, 201)
+    assert.equal((await enroll((await b.json()) as Setup)).status, 401)
+    assert.equal((await recover()).status, 401)
+    assert.equal((await request('GET', '/auth/session', before)).status, 401)
+    assert.equal((await login(setup, password)).status, 401)
+    assert.equal((await login(next, replacement)).status, 201)
+    assert.equal(
+      await db.auditEvent.count({ where: { actorId: user.id, action: 'patient.recovered' } }),
+      1,
+    )
+  } finally {
+    await db.session.deleteMany({ where: { userId: user.id } })
+    await db.user.delete({ where: { id: user.id } })
+  }
+})
+
+test('custom invited role has one branch, no write privilege and no cross-tenant assignment', async () => {
+  const admin = await signIn('delhi-admin')
+  const get = async (auth: string) =>
+    (await (await request('GET', '/invitations', auth)).json()) as {
+      branches: { id: string; provider: string }[]
+      items: { id: string; scope: string }[]
+    }
+  const { branches } = await get(admin)
+  assert.equal(branches.length, 2)
+  const branch = branches.find((b) => b.provider === 'Indigo Grove Hospital')!
+  const foreign = await db.branch.findFirstOrThrow({
+    where: { id: { notIn: branches.map((b) => b.id) } },
+  })
+  const input = { name: 'Observer ' + randomUUID(), branchId: branch.id, canReview: false }
+  const path = '/invitations/roles'
+  const base = { name: input.name, branchId: branch.id }
+  for (const permissions of [
+    undefined,
+    [],
+    ['case.review'],
+    ['case.read', 'team.admin'],
+    ['case.read', 'case.read'],
+    null,
+  ]) {
+    assert.equal((await request('POST', path, admin, { ...base, permissions })).status, 400)
+  }
+  assert.equal(
+    (await request('POST', path, admin, { ...input, permissions: ['case.read', 'case.review'] }))
+      .status,
+    400,
+  )
+  const review = await request('POST', path, admin, {
+    ...base,
+    name: 'Review ' + randomUUID(),
+    permissions: ['case.review', 'case.read'],
+  })
+  assert.equal(review.status, 201)
+  const reviewer = (await review.json()) as {
+    id: string
+    permissions: string[]
+    canReview: boolean
+  }
+  assert.deepEqual(reviewer.permissions, ['case.read', 'case.review'])
+  assert.equal(reviewer.canReview, true)
+  assert.equal((await request('POST', path, delhi, input)).status, 403)
+  assert.equal((await request('POST', path, admin, { ...input, branchId: foreign.id })).status, 404)
+  assert.equal((await request('POST', path, admin, { ...input, teamAdmin: true })).status, 400)
+  const created = await request('POST', path, admin, input)
+  assert.equal(created.status, 201)
+  const { id: caseRoleId, permissions } = (await created.json()) as {
+    id: string
+    permissions: string[]
+  }
+  assert.deepEqual(permissions, ['case.read'])
+  assert.equal((await request('POST', path, admin, input)).status, 409)
+  const { staff, login } = await staffFixture('dubai')
+  const { token: recipient } = (await (
+    await request('POST', '/auth/login', undefined, login)
+  ).json()) as { token: string }
+  assert.equal(
+    (await request('POST', '/invitations', admin, { account: staff.account, caseRoleId })).status,
+    201,
+  )
+  const retire = (key: string) => request('DELETE', path + '/' + caseRoleId, key)
+  assert.equal((await retire(delhi)).status, 403)
+  const decisions = await Promise.all([retire(admin), retire(admin)])
+  assert.deepEqual(decisions.map((r) => r.status).sort(), [204, 404])
+  assert.equal(
+    await db.auditEvent.count({ where: { action: 'caseRole.retired.' + caseRoleId } }),
+    1,
+  )
+  assert.equal(
+    (await request('POST', '/invitations', admin, { account: 'new-' + randomUUID(), caseRoleId }))
+      .status,
+    404,
+  )
+  const invite = (await get(recipient)).items[0]!
+  assert.ok(invite.scope.includes(branch.provider))
+  assert.equal(
+    (await request('POST', '/invitations/' + invite.id + '/accept', recipient)).status,
+    204,
+  )
+  const member = await db.membership.findFirstOrThrow({ where: { userId: staff.id, caseRoleId } })
+  assert.equal(member.caseReadOnly, true)
+  const { token: access } = (await (
+    await request('POST', '/auth/switch', recipient, { membershipId: member.id })
+  ).json()) as { token: string }
+  const rows = await queue(access)
+  assert.ok(rows.length && rows.every((r) => r.provider === branch.provider))
+  assert.equal((await update(rows[0]!.id, access, 'REVIEWING')).status, 403)
+  // The all-device logout test revokes the original patient fixture session.
+  const casePatient = randomBytes(32).toString('base64url')
+  await db.session.create({
+    data: {
+      userId: patientId,
+      digest: createHash('sha256').update(casePatient).digest('hex'),
+      expiresAt: new Date(Date.now() + 60000),
+    },
+  })
+  const listed = catalog.offers.find((o) => o.provider === branch.provider && o.type === 'OPD')!
+  const createdCase = await request(
+    'POST',
+    '/cases',
+    casePatient,
+    { ...details(), offerId: listed.id },
+    randomUUID(),
+  )
+  assert.equal(createdCase.status, 201)
+  const own = (await createdCase.json()) as Item
+  await app.get(Database).$transaction(async (tx) => {
+    await setCaseScope(tx, { userId: staff.id, tenantId: member.tenantId, branchId: branch.id })
+    await tx.$queryRaw`SELECT set_config('mc.case_role',${caseRoleId},true)`
+    assert.equal(await tx.careCase.count({ where: { id: own.id } }), 1)
+    assert.equal(
+      (await tx.careCase.updateMany({ where: { id: own.id }, data: { status: 'REVIEWING' } }))
+        .count,
+      0,
+    )
+  })
+  // Reassign only the isolated fixture to exercise live role resolution without a second login.
+  await db.membership.update({
+    where: { id: member.id },
+    data: { caseRoleId: reviewer.id, caseReadOnly: false },
+  })
+  assert.equal((await update(own.id, access, 'REVIEWING')).status, 200)
+  const otherOffer = catalog.offers.find(
+    (o) => o.locationId === listed.locationId && o.provider !== branch.provider && o.type === 'OPD',
+  )!
+  const sibling = await request(
+    'POST',
+    '/cases',
+    casePatient,
+    { ...details(), offerId: otherOffer.id },
+    randomUUID(),
+  )
+  assert.equal(sibling.status, 201)
+  assert.equal((await update(((await sibling.json()) as Item).id, access, 'REVIEWING')).status, 404)
+  assert.equal(await db.caseRole.count(), 0)
+  await db.$transaction(async (tx) => {
+    await setCaseScope(tx, { userId: staff.id, tenantId: member.tenantId, branchId: branch.id })
+    assert.equal(await tx.careCase.count({ where: { offer: { branchId: { not: branch.id } } } }), 0)
+  })
+})
+
+test('local OTP and signed provider proofs are single-use, tenant-free and bound to the linking session', async () => {
+  const { readFileSync } = await import('node:fs')
+  const post = (path: string, body: object, bearer?: string) =>
+    request('POST', '/auth/identity/' + path, bearer, body)
+  const address = randomUUID() + '@example.test'
+  const phone = '+447700900' + String(Math.floor(Math.random() * 1000)).padStart(3, '0')
+  async function proof(provider: string, contact: string, auth?: string) {
+    const started = await post('start', { provider, address: contact }, auth)
+    assert.equal(started.status, 201)
+    const challenge = (await started.json()) as { challengeId: string; state: string }
+    const { code } = JSON.parse(
+      readFileSync('../../.local/otp/' + challenge.challengeId + '.json', 'utf8'),
+    )
+    const body = { ...challenge, code }
+    assert.equal((await post('verify', { ...body, state: 'a'.repeat(43) }, auth)).status, 401)
+    if (auth) assert.equal((await post('verify', body)).status, 401)
+    const verified = await post('verify', body, auth)
+    assert.equal(verified.status, 201)
+    assert.equal((await post('verify', body, auth)).status, 401)
+    return (await verified.json()) as { action: string; grant: string }
+  }
+  assert.equal((await post('start', { provider: 'mobile', address: '+1' })).status, 400)
+  assert.equal((await post('start', { provider: 'google', address }, delhi)).status, 403)
+  assert.equal((await post('start', { provider: 'apple', address }, other)).status, 403)
+  const { grant, action } = await proof('google', address)
+  assert.equal(action, 'signup')
+  const payload = { grant, consent: true, password: randomBytes(16).toString('hex') }
+  assert.equal((await post('signup', { ...payload, role: 'STAFF' })).status, 400)
+  const setup = await post('signup', payload)
+  assert.equal(setup.status, 201)
+  assert.equal((await post('signup', payload)).status, 401)
+  const { secret, enrollmentId } = (await setup.json()) as { secret: string; enrollmentId: string }
+  const otp = new TOTP({ secret })
+  const paired = await request('POST', '/auth/enroll', undefined, {
+    enrollmentId,
+    code: otp.generate({ timestamp: Date.now() - 30000 }),
+  })
+  assert.equal(paired.status, 201)
+  const user = await db.user.findUniqueOrThrow({ where: { account: address } })
+  try {
+    assert.equal(user.role, 'PATIENT')
+    assert.equal(await db.membership.count({ where: { userId: user.id } }), 0)
+    assert.equal((await proof('apple', address)).action, 'link')
+    assert.equal((await proof('email', address)).action, 'login')
+    const google = await proof('google', address)
+    assert.equal(google.action, 'login')
+    const login = await post('login', { grant: google.grant, code: otp.generate() })
+    assert.equal(login.status, 201)
+    const { token: patient } = (await login.json()) as { token: string }
+    assert.equal((await request('GET', '/access-reviews', patient)).status, 403)
+    const mobile = await proof('mobile', phone, patient)
+    assert.equal(mobile.action, 'link')
+    const body = { grant: mobile.grant, code: otp.generate() }
+    assert.equal((await post('link', body, other)).status, 403)
+    await new Promise((resolve) => setTimeout(resolve, 30200 - (Date.now() % 30000)))
+    body.code = otp.generate()
+    assert.equal((await post('link', body, patient)).status, 204)
+    assert.equal((await post('link', body, patient)).status, 401)
+    assert.equal((await proof('mobile', phone)).action, 'login')
+  } finally {
+    await db.session.deleteMany({ where: { userId: user.id } })
+    await db.user.delete({ where: { id: user.id } })
+  }
+})
+
+// Keep this group independent of login throttling consumed by other suites.
+describe('staff enrollment', () => {
+  let originalUrl: string
+  let pairingApp: Awaited<ReturnType<typeof createApp>>
+  before(async () => {
+    originalUrl = url
+    pairingApp = await createApp()
+    await pairingApp.listen(0, '127.0.0.1')
+    url = (await pairingApp.getUrl()) + '/v1'
+  })
+  after(async () => {
+    url = originalUrl
+    await pairingApp?.close()
+  })
+  const post = (path: string, body: object) =>
+    request('POST', '/auth/staff/' + path, undefined, body)
+  async function fixture() {
+    const admin = await signIn('delhi-admin')
+    const account = 'new-' + randomUUID()
+    const password = randomBytes(20).toString('hex')
+    const invite = (auth: string) => request('POST', '/invitations', auth, { account })
+    assert.equal((await invite(lucknow)).status, 403)
+    assert.equal((await invite(admin)).status, 201)
+    const user = await db.user.findUniqueOrThrow({ where: { account } })
+    staffIds.push(user.id)
+    const inbox = (await (await request('GET', '/invitations', admin)).json()) as {
+      items: { id: string; account: string }[]
+    }
+    const invitation = inbox.items.find((i) => i.account === account)!
+    async function start() {
+      const { readFileSync } = await import('node:fs')
+      const response = await post('start', { account })
+      assert.equal(response.status, 201)
+      const { challengeId } = (await response.json()) as { challengeId: string }
+      const path = '../../.local/otp/' + challengeId + '.json'
+      const { code } = JSON.parse(readFileSync(path, 'utf8')) as { code: string }
+      const setup = (input = code) => post('setup', { challengeId, password, code: input })
+      return { path, code, setup }
+    }
+    return { admin, account, password, invite, user, invitation, start }
+  }
+  type Proof = { secret: string; enrollmentId: string }
+  test('invited staff pairing respects revocation, tenant scope and single-use recovery', async () => {
+    const { admin, account, password, invite, user, invitation, start } = await fixture()
+    async function prepare() {
+      const { setup } = await start()
+      const response = await setup()
+      assert.equal(response.status, 201)
+      assert.equal((await setup()).status, 401)
+      return response.json() as Promise<Proof>
+    }
+    const confirm = ({ secret, enrollmentId }: Proof) =>
+      post('confirm', {
+        enrollmentId,
+        code: new TOTP({ secret }).generate({ timestamp: Date.now() - 30000 }),
+      })
+    const foreign = await staffFixture('lucknow')
+    await db.membership.updateMany({
+      where: { userId: foreign.staff.id },
+      data: { teamAdmin: true, configAccess: 'read' },
+    })
+    const signed = await request('POST', '/auth/login', undefined, foreign.login)
+    assert.equal(signed.status, 201)
+    const foreignToken = ((await signed.json()) as { token: string }).token
+    assert.equal((await invite(foreignToken)).status, 409)
+    assert.equal(
+      (await request('DELETE', '/invitations/' + invitation.id, foreignToken)).status,
+      404,
+    )
+    const rejected = await prepare()
+    assert.equal((await request('DELETE', '/invitations/' + invitation.id, admin)).status, 204)
+    assert.equal((await confirm(rejected)).status, 401)
+    assert.equal((await invite(foreignToken)).status, 409)
+    assert.equal(await db.staffCredential.count({ where: { userId: user.id } }), 0)
+    assert.equal((await invite(admin)).status, 201)
+    const valid = await prepare()
+    const result = await confirm(valid)
+    assert.equal(result.status, 201)
+    assert.equal((await confirm(valid)).status, 401)
+    const { codes } = (await result.json()) as { codes: string[] }
+    assert.equal(new Set(codes).size, 8)
+    const members = await db.membership.findMany({
+      where: { userId: user.id },
+      include: { tenant: true },
+    })
+    assert.equal(members.length, 1)
+    assert.equal(members[0]?.tenant.name, 'Indigo Grove Health')
+    assert.equal(members[0]?.teamAdmin, false)
+    const login = await request('POST', '/auth/login', undefined, {
+      account,
+      password,
+      code: new TOTP({ secret: valid.secret }).generate(),
+    })
+    assert.equal(login.status, 201)
+    const auth = ((await login.json()) as { token: string }).token
+    assert.equal((await request('GET', '/access-reviews', auth)).status, 403)
+    const recovery = { account, password, recoveryCode: codes[0] }
+    const proofs = await Promise.all(
+      [0, 1].map(async () => {
+        const r = await post('recover', recovery)
+        assert.equal(r.status, 201)
+        return r.json() as Promise<Proof>
+      }),
+    )
+    const results = await Promise.all(proofs.map(confirm))
+    assert.deepEqual(results.map((r) => r.status).sort(), [201, 401])
+    assert.equal((await request('GET', '/auth/session', auth)).status, 401)
+    assert.equal((await post('recover', recovery)).status, 401)
+    assert.equal(
+      await db.auditEvent.count({ where: { actorId: user.id, action: 'auth.staff.recovered' } }),
+      1,
+    )
+  })
+  test('staff challenge expiry and lockout invalidate the local code before pairing', async (t) => {
+    const { existsSync } = await import('node:fs')
+    const { start, user } = await fixture()
+    const first = await start()
+    for (let i = 0; i < 5; i++)
+      assert.equal((await first.setup(first.code === '000000' ? '111111' : '000000')).status, 401)
+    assert.equal(existsSync(first.path), false)
+    assert.equal((await first.setup()).status, 401)
+    const second = await start()
+    const future = Date.now() + 301000
+    const clock = t.mock.method(Date, 'now', () => future)
+    try {
+      assert.equal((await second.setup()).status, 401)
+      assert.equal(existsSync(second.path), false)
+    } finally {
+      clock.mock.restore()
+    }
+    assert.equal(await db.membership.count({ where: { userId: user.id } }), 0)
+  })
 })

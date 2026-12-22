@@ -1,0 +1,214 @@
+.root {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 16px;
+  border-top: 1px solid #ccdcd7;
+  --identity-surface: #fff;
+  --identity-soft: #f2f7f4;
+  --identity-border: #afc6bf;
+  --identity-text: #183d38;
+  --identity-muted: #4b6263;
+  --identity-action: #176b61;
+  --identity-action-hover: #12564e;
+  --identity-error: #912f2a;
+  --identity-error-bg: #fff0ee;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--identity-text);
+}
+
+.heading svg {
+  color: var(--identity-action);
+}
+
+.heading h3 {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.help,
+.field small {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--identity-muted);
+}
+
+.fields {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 46px;
+  padding: 8px;
+  border-radius: 9px;
+  border: 1px solid var(--identity-border);
+  background: var(--identity-surface);
+  color: var(--identity-text);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.option:not(:disabled):hover {
+  background: var(--identity-soft);
+}
+
+.mark {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  font-weight: 750;
+  font-size: 18px;
+}
+
+.stepTitle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  color: var(--identity-text);
+}
+
+.back {
+  border: 0;
+  background: transparent;
+  color: var(--identity-action);
+  font-size: 13px;
+  text-decoration: underline;
+  min-height: 36px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--identity-text);
+}
+
+.field input {
+  min-height: 44px;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--identity-border);
+  border-radius: 8px;
+  background: var(--identity-surface);
+  color: var(--identity-text);
+  padding: 10px 12px;
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.field input::placeholder {
+  color: var(--identity-muted);
+}
+
+.field small {
+  font-weight: 400;
+}
+
+.challenge,
+.notice,
+.error {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--identity-text);
+  background: var(--identity-soft);
+  overflow-wrap: anywhere;
+}
+
+.challenge span {
+  font-size: 11px;
+  color: var(--identity-muted);
+}
+
+.error {
+  color: var(--identity-error);
+  background: var(--identity-error-bg);
+}
+
+.consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--identity-border);
+  border-radius: 8px;
+  color: var(--identity-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.consent input {
+  margin-top: 3px;
+  accent-color: var(--identity-action);
+}
+
+.primary {
+  min-height: 46px;
+  border: 0;
+  border-radius: 9px;
+  padding: 10px 14px;
+  background: var(--identity-action);
+  color: white;
+  font: inherit;
+  font-weight: 600;
+}
+
+.primary:not(:disabled):hover {
+  background: var(--identity-action-hover);
+}
+
+@media (max-width: 380px) {
+  .options {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .root {
+    color-scheme: dark;
+    --identity-surface: #172d2b;
+    --identity-soft: #233b37;
+    --identity-border: #62877c;
+    --identity-text: #ecf5f1;
+    --identity-muted: #c3d8d0;
+    --identity-action: #226b60;
+    --identity-action-hover: #195e54;
+    --identity-error: #ffe4e1;
+    --identity-error-bg: #59312f;
+    background: #152723;
+    color: var(--identity-text);
+    border-color: var(--identity-border);
+    padding: 14px;
+    border-radius: 10px;
+  }
+
+  .heading svg,
+  .back {
+    color: #91d6c8;
+  }
+}

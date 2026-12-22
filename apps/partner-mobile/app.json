@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "MediCompare Partner",
+    "slug": "medicompare-partner",
+    "version": "0.1.0",
+    "orientation": "default",
+    "platforms": ["ios", "android"],
+    "scheme": "medicompare-partner",
+    "ios": {
+      "bundleIdentifier": "com.medicompareglobal.partner",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
+    },
+    "android": {
+      "package": "com.medicompareglobal.partner",
+      "allowBackup": false
+    },
+    "plugins": ["expo-dev-client"]
+  }
+}

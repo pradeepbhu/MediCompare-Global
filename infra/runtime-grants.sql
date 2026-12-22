@@ -25,3 +25,13 @@ CREATE POLICY enqueue_scope ON "OutboxEvent" FOR INSERT TO mc_api
     AND c."tenantId" = "OutboxEvent"."tenantId" AND c.version = "OutboxEvent".version
     AND c.status = "OutboxEvent".status
   ));
+GRANT SELECT, INSERT (id,"tenantId","issuerId","recipientId","expiresAt"), UPDATE ("acceptedAt","revokedAt") ON "StaffInvitation" TO mc_api;
+GRANT EXECUTE ON FUNCTION public.review_coordinator(text,uuid,timestamp,boolean) TO mc_api;
+GRANT SELECT, UPDATE ("lastStep") ON "PatientCredential" TO mc_api;
+  GRANT EXECUTE ON FUNCTION public.enroll_patient(uuid,text,text,text,text,integer,text[],text) TO mc_api;
+  GRANT SELECT, INSERT ON "CaseRole" TO mc_api;
+  GRANT INSERT ("caseRoleId") ON "StaffInvitation" TO mc_api;
+GRANT SELECT, INSERT ON "PatientIdentity" TO mc_api;
+ GRANT EXECUTE ON FUNCTION public.reserve_staff(text,uuid), public.pair_staff(uuid,uuid,text,text,text,integer,text[],text) TO mc_api;
+ GRANT EXECUTE ON FUNCTION public.access_history(text,uuid) TO mc_api;
+ GRANT UPDATE ("retiredAt") ON "CaseRole" TO mc_api;

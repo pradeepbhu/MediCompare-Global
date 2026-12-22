@@ -5,12 +5,26 @@ import { setTimeout as wait } from "node:timers/promises";
 
 export async function staffLogin(
   page: Page,
-  account: "delhi" | "delhi-reviewer" | "regional" | "dubai",
+  account:
+    | "desk-observer"
+    | "delhi"
+    | "delhi-admin"
+    | "lucknow"
+    | "delhi-reviewer"
+    | "regional"
+    | "dubai",
 ) {
   if (new URL(page.url()).origin !== "http://127.0.0.1:3001")
     throw Error("Expected local staff site");
   const { password, secret } = JSON.parse(
-    readFileSync(".local/staff.json", "utf8"),
+    readFileSync(
+      account === "desk-observer"
+        ? ".local/demo-accounts.json"
+        : account === "delhi-admin"
+          ? ".local/admin.json"
+          : ".local/staff.json",
+      "utf8",
+    ),
   )[account];
   for (let i = 0; i < 2; i++) {
     await page.getByLabel("Account", { exact: true }).fill(account);

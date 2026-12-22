@@ -26,3 +26,16 @@ All data is fictional. Identifiers are UUIDs unless a composite or digest key is
 Journey compares the origin to the branch city. A different country yields `INTERNATIONAL`, a different region within a country yields `INTERSTATE`, a different city within a region yields `INTERCITY` and a matching city yields `LOCAL`. The patient's chosen origin is private. The public list of eligible origins contains no patient associations.
 
 Consent version `direct-v1` covers sharing the selected request with one provider organization. The case must have a revocation time exactly when its status is `WITHDRAWN`. Data retention and deletion schedules require separate approval before real data use. Demo state persists until local reset.
+
+## Local onboarding checkpoint · 2026-12-20
+
+StaffInvitation stores UUID id, tenantId, issuerId and recipientId, UTC createdAt and expiresAt, and nullable acceptedAt and revokedAt. Expiry is derived. Membership.teamAdmin marks the invitation management role. A database constraint requires read-level configAccess for that role and the API denies its branding commands.
+
+## Access and identity · 2026-12-21
+
+Membership.invitationId is nullable and unique. reviewedAt is a UTC millisecond optimistic concurrency token. revokedAt marks terminal access removal. PatientCredential stores salt, passwordHash, sealedSecret and the last consumed TOTP step. No raw factors are stored in the database.
+
+
+## Local identity and directory checkpoint · 2026-12-21
+
+PatientIdentity.subject contains a provider-specific digest. emailVerifiedAt and phoneVerifiedAt describe local proofs only. CaseRole.branchId limits queue scope and canReview enables case status changes within that scope.

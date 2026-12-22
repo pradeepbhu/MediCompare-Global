@@ -26,3 +26,11 @@ graph TD
 ```
 
 Configuration, contracts and authorization mature alongside the consuming features. The first slice uses seeded route settings. No travel or intermediary dependency may gate domestic care. AI, messaging, geocoding and payment providers are optional and disabled by default.
+
+## Local onboarding checkpoint · 2026-12-20
+
+ERP invitation panel → authenticated v1 API → transaction-scoped invitation policy → membership activation trigger → refreshed staff session. Native discovery and partner queue → generated contract types and shared design tokens → API. Local outbox → optional BullMQ dispatch → scoped PostgreSQL receipts.
+
+## Access and identity · 2026-12-21
+
+Access reviews → live administrator session → invitation provenance → coordinator credential lock → membership, scoped session invalidation and audit. My care → patient credentials → patient-scoped cases.

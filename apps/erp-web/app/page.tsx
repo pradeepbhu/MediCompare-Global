@@ -6,8 +6,30 @@ import {
   type BrandConfig,
   type ConfigChange,
 } from "./brand-settings";
+import {
+  Invitations,
+  type InvitationAction,
+  type InvitationInbox,
+} from "./invitations";
+import {
+  AccessReviews,
+  type AccessReviewAction,
+  type AccessReviewList,
+} from "./access-reviews";
 
-type View = "overview" | "queue" | "settings";
+import { StaffPairing } from "./staff-pairing";
+
+type View =
+  "overview" | "queue" | "settings" | "invitations" | "access-reviews";
+const viewLabels: Record<View, string> = {
+  overview: "Overview",
+  queue: "Request queue",
+  settings: "Brand settings",
+  invitations: "Invitations",
+  "access-reviews": "Access reviews",
+};
+const configPath = (branchId?: string | null) =>
+  branchId ? "/config?branchId=" + encodeURIComponent(branchId) : "/config";
 const platformBrand = "MediCompare Global";
 type Status =
   "REQUESTED" | "REVIEWING" | "CONFIRMED" | "DECLINED" | "WITHDRAWN";
@@ -32,6 +54,8 @@ type Session = {
     id: string;
     organization: string;
     configAccess: BrandConfig["access"];
+    teamAdmin: boolean;
+    caseReadOnly: boolean;
   }[];
   membershipId: string;
 };
@@ -70,6 +94,7 @@ async function api<T>(
   path: string,
   options: RequestInit = {},
   token?: string,
+  noContent = false,
 ): Promise<T> {
   const response = await fetch(`/v1${path}`, {
     ...options,
@@ -91,7 +116,7 @@ async function api<T>(
       typeof error.code === "string" ? error.code : undefined,
     );
   }
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204 || noContent) return undefined as T;
   return response.json() as Promise<T>;
 }
 
@@ -149,6 +174,16 @@ const actionLabels: Record<StaffAction, string> = {
 };
 
 export default function StaffWorkspace() {
+  const [pairing, setPairing] = useState<"enroll" | "recover" | null>(null);
+  const [docker, setDocker] = useState(false);
+  useEffect(() => setDocker(window.location.port === "13001"), []);
+  function beginPairing(mode: "enroll" | "recover") {
+    setError("");
+    setNotice("");
+    setPassword("");
+    setCode("");
+    setPairing(mode);
+  }
   const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -167,6 +202,18 @@ export default function StaffWorkspace() {
   const [configUpdating, setConfigUpdating] = useState(false);
   const [configError, setConfigError] = useState("");
   const [configNotice, setConfigNotice] = useState("");
+  const [invitations, setInvitations] = useState<InvitationInbox | null>(null);
+  const [invitationLoading, setInvitationLoading] = useState(false);
+  const [invitationUpdating, setInvitationUpdating] = useState(false);
+  const [invitationError, setInvitationError] = useState("");
+  const [invitationNotice, setInvitationNotice] = useState("");
+  const [accessReviews, setAccessReviews] = useState<AccessReviewList | null>(
+    null,
+  );
+  const [accessReviewLoading, setAccessReviewLoading] = useState(false);
+  const [accessReviewUpdating, setAccessReviewUpdating] = useState(false);
+  const [accessReviewError, setAccessReviewError] = useState("");
+  const [accessReviewNotice, setAccessReviewNotice] = useState("");
   const [filter, setFilter] = useState<"all" | "active" | Status>("all");
   const [serviceFilter, setServiceFilter] = useState<"all" | CareCase["type"]>(
     "all",
@@ -179,23 +226,46 @@ export default function StaffWorkspace() {
   const sessionToken = useRef<string | null>(null);
   const loadSequence = useRef(0);
   const configSequence = useRef(0);
+  const invitationSequence = useRef(0);
+  const invitationMutationToken = useRef<string | null>(null);
+  const accessReviewSequence = useRef(0);
+  const accessReviewMutationToken = useRef<string | null>(null);
   const detailRef = useRef<HTMLHeadingElement>(null);
   const workspaceRef = useRef<HTMLElement>(null);
+  const membership = session?.memberships.find(
+    ({ id }) => id === session.membershipId,
+  );
+  const teamAdmin = membership?.teamAdmin === true;
   const reviewerOnly =
-    session?.memberships.find(({ id }) => id === session.membershipId)
-      ?.configAccess === "review" || config?.access === "review";
-  const brand = config?.brand ?? platformBrand;
+    membership?.configAccess === "review" || config?.access === "review";
+  const brand =
+    (config?.branchLocked ? config.brand : config?.organizationBrand) ??
+    platformBrand;
 
   const clearScope = useCallback(() => {
     sessionToken.current = null;
     loadSequence.current += 1;
     configSequence.current += 1;
+    invitationSequence.current += 1;
+    invitationMutationToken.current = null;
+    accessReviewSequence.current += 1;
+    accessReviewMutationToken.current = null;
     setSession(null);
     setConfig(null);
     setConfigLoading(false);
     setConfigUpdating(false);
     setConfigError("");
     setConfigNotice("");
+    setInvitations(null);
+    setInvitationLoading(false);
+    setInvitationUpdating(false);
+    setInvitationError("");
+    setInvitationNotice("");
+    setAccessReviews(null);
+    setAccessReviewLoading(false);
+    setAccessReviewUpdating(false);
+    setAccessReviewError("");
+    setAccessReviewNotice("");
     setCases([]);
     setSelectedId(null);
     setPendingAction(null);
@@ -269,20 +339,23 @@ export default function StaffWorkspace() {
   );
 
   const loadConfig = useCallback(
-    async (token: string) => {
+    async (token: string, branchId?: string | null) => {
       if (sessionToken.current !== token) return;
       const request = ++configSequence.current;
       setConfigLoading(true);
       setConfigError("");
       try {
-        const data = await api<BrandConfig>("/config", {}, token);
+        const data = await api<BrandConfig>(configPath(branchId), {}, token);
         if (
           sessionToken.current !== token ||
           configSequence.current !== request
         )
           return;
         setConfig(data);
-        if (data.access === "review") setView("settings");
+        if (data.access === "review")
+          setView((current) =>
+            current === "invitations" ? current : "settings",
+          );
       } catch (e) {
         if (sessionToken.current !== token) return;
         if (e instanceof ApiError && e.status === 401) expireSession();
@@ -301,8 +374,257 @@ export default function StaffWorkspace() {
     [expireSession],
   );
 
+  const loadInvitations = useCallback(
+    async (token: string, refreshMemberships = false) => {
+      if (sessionToken.current !== token) return;
+      const request = ++invitationSequence.current;
+      setInvitationLoading(true);
+      setInvitationError("");
+      const [list, profile] = await Promise.allSettled([
+        api<InvitationInbox>("/invitations", {}, token),
+        refreshMemberships
+          ? api<Omit<Session, "token">>("/auth/session", {}, token)
+          : Promise.resolve(null),
+      ]);
+      if (
+        sessionToken.current !== token ||
+        invitationSequence.current !== request
+      )
+        return;
+      if (
+        [list, profile].some(
+          (result) =>
+            result.status === "rejected" &&
+            result.reason instanceof ApiError &&
+            result.reason.status === 401,
+        )
+      ) {
+        expireSession();
+        return;
+      }
+      if (list.status === "fulfilled") {
+        setInvitations(list.value);
+      } else {
+        setInvitations(null);
+        setInvitationError(errorMessage(list.reason));
+      }
+      if (profile.status === "fulfilled" && profile.value) {
+        setSession({ ...profile.value, token });
+      } else if (profile.status === "rejected") {
+        setInvitationError((previous) =>
+          [
+            previous,
+            "Unable to refresh your organization memberships. Refresh to try again.",
+          ]
+            .filter(Boolean)
+            .join(" "),
+        );
+      }
+      setInvitationLoading(false);
+    },
+    [expireSession],
+  );
+
+  async function updateInvitation(action: InvitationAction): Promise<boolean> {
+    if (
+      !session ||
+      sessionToken.current !== session.token ||
+      invitationMutationToken.current ||
+      invitationLoading ||
+      !invitations ||
+      invitations.admin !== teamAdmin ||
+      (teamAdmin ? action.type === "accept" : action.type !== "accept")
+    )
+      return false;
+
+    const token = session.token;
+    invitationMutationToken.current = token;
+    setInvitationUpdating(true);
+    setInvitationError("");
+    setInvitationNotice("");
+    try {
+      if (action.type === "role") {
+        await api(
+          "/invitations/roles",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              name: action.name,
+              branchId: action.branchId,
+              permissions: action.permissions,
+            }),
+          },
+          token,
+        );
+      } else if (action.type === "retire") {
+        await api(
+          "/invitations/roles/" + encodeURIComponent(action.id),
+          { method: "DELETE" },
+          token,
+        );
+      } else if (action.type === "send") {
+        await api<void>(
+          "/invitations",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              account: action.account,
+              caseRoleId: action.caseRoleId,
+            }),
+          },
+          token,
+          true,
+        );
+      } else {
+        const path = `/invitations/${encodeURIComponent(action.id)}`;
+        await api(
+          action.type === "accept" ? `${path}/accept` : path,
+          {
+            method: action.type === "accept" ? "POST" : "DELETE",
+          },
+          token,
+        );
+      }
+      if (sessionToken.current !== token) return false;
+      setInvitationNotice(
+        action.type === "role"
+          ? "Branch role created. Select it before sending an invitation."
+          : action.type === "retire"
+            ? "Role retired. Existing invitations and access remain unchanged."
+            : action.type === "send"
+              ? "Invitation sent."
+              : action.type === "accept"
+                ? "Invitation accepted."
+                : "Invitation revoked.",
+      );
+      await loadInvitations(token, action.type === "accept");
+      return sessionToken.current === token;
+    } catch (e) {
+      if (sessionToken.current !== token) return false;
+      if (e instanceof ApiError && e.status === 401) {
+        expireSession();
+      } else {
+        await loadInvitations(token, action.type === "accept");
+        if (sessionToken.current === token) {
+          setInvitationError((previous) =>
+            [errorMessage(e), previous].filter(Boolean).join(" "),
+          );
+        }
+      }
+      return false;
+    } finally {
+      if (sessionToken.current === token) {
+        invitationMutationToken.current = null;
+        setInvitationUpdating(false);
+      }
+    }
+  }
+
+  const loadAccessReviews = useCallback(
+    async (token: string) => {
+      if (sessionToken.current !== token) return;
+      const request = ++accessReviewSequence.current;
+      setAccessReviewLoading(true);
+      setAccessReviewError("");
+      try {
+        const data = await api<AccessReviewList>("/access-reviews", {}, token);
+        if (
+          sessionToken.current === token &&
+          accessReviewSequence.current === request
+        )
+          setAccessReviews(data);
+      } catch (e) {
+        if (
+          sessionToken.current !== token ||
+          accessReviewSequence.current !== request
+        )
+          return;
+        if (e instanceof ApiError && e.status === 401) expireSession();
+        else {
+          setAccessReviews(null);
+          setAccessReviewError(errorMessage(e));
+        }
+      } finally {
+        if (
+          sessionToken.current === token &&
+          accessReviewSequence.current === request
+        )
+          setAccessReviewLoading(false);
+      }
+    },
+    [expireSession],
+  );
+
+  async function updateAccessReview(action: AccessReviewAction) {
+    if (
+      !teamAdmin ||
+      !session ||
+      sessionToken.current !== session.token ||
+      accessReviewMutationToken.current ||
+      accessReviewLoading ||
+      !accessReviews?.items.some(
+        (item) =>
+          item.id === action.id &&
+          item.active &&
+          item.reviewedAt === action.reviewedAt,
+      )
+    )
+      return;
+
+    const token = session.token;
+    accessReviewMutationToken.current = token;
+    setAccessReviewUpdating(true);
+    setAccessReviewError("");
+    setAccessReviewNotice("");
+    try {
+      await api<void>(
+        `/access-reviews/${encodeURIComponent(action.id)}`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            decision: action.decision,
+            reviewedAt: action.reviewedAt,
+          }),
+        },
+        token,
+      );
+      if (sessionToken.current !== token) return;
+      setAccessReviewNotice(
+        action.decision === "retain" ? "Access retained." : "Access revoked.",
+      );
+      await loadAccessReviews(token);
+    } catch (e) {
+      if (sessionToken.current !== token) return;
+      if (e instanceof ApiError && e.status === 401) expireSession();
+      else {
+        await loadAccessReviews(token);
+        if (sessionToken.current === token) {
+          const message =
+            e instanceof ApiError && (e.status === 409 || e.status === 404)
+              ? "This membership has changed. Review the latest access details before trying again."
+              : errorMessage(e);
+          setAccessReviewError((previous) =>
+            [message, previous].filter(Boolean).join(" "),
+          );
+        }
+      }
+    } finally {
+      if (sessionToken.current === token) {
+        accessReviewMutationToken.current = null;
+        setAccessReviewUpdating(false);
+      }
+    }
+  }
+
   async function updateConfig(change: ConfigChange) {
-    if (!session || sessionToken.current !== session.token) return;
+    if (
+      !session ||
+      !config ||
+      configLoading ||
+      configUpdating ||
+      sessionToken.current !== session.token
+    )
+      return;
     const token = session.token;
     setConfigUpdating(true);
     setConfigError("");
@@ -310,7 +632,7 @@ export default function StaffWorkspace() {
     const method = "action" in change ? "PATCH" : "POST";
     try {
       const data = await api<BrandConfig>(
-        "/config",
+        configPath(config.branchId),
         {
           method,
           body: JSON.stringify(change),
@@ -330,7 +652,7 @@ export default function StaffWorkspace() {
       if (sessionToken.current !== token) return;
       if (e instanceof ApiError && e.status === 401) expireSession();
       else if (e instanceof ApiError && e.status === 409) {
-        await loadConfig(token);
+        await loadConfig(token, config.branchId);
         if (sessionToken.current === token)
           setConfigError(
             "The branding version changed. Review the latest history and try again.",
@@ -342,11 +664,15 @@ export default function StaffWorkspace() {
   }
 
   function activateSession(next: Session) {
-    const reviewer =
-      next.memberships.find(({ id }) => id === next.membershipId)
-        ?.configAccess === "review";
+    const member = next.memberships.find(({ id }) => id === next.membershipId);
     sessionToken.current = next.token;
     setSession(next);
+    if (member?.teamAdmin) {
+      setView("invitations");
+      void loadInvitations(next.token);
+      return;
+    }
+    const reviewer = member?.configAccess === "review";
     setView(reviewer ? "settings" : "overview");
     void loadConfig(next.token);
     if (!reviewer) void loadCases(next.token);
@@ -476,19 +802,32 @@ export default function StaffWorkspace() {
   }, [selectedId]);
   useEffect(() => {
     if (session && !switching && !signingOut) workspaceRef.current?.focus();
-  }, [session, switching, signingOut]);
+  }, [session?.token, switching, signingOut]);
 
   function navigate(nextView: View, nextFilter: typeof filter = "all") {
     if (!session || sessionToken.current !== session.token) return;
-    if (reviewerOnly && nextView !== "settings") return;
+    if (
+      teamAdmin &&
+      nextView !== "invitations" &&
+      nextView !== "access-reviews"
+    )
+      return;
+    if (!teamAdmin && nextView === "access-reviews") return;
+    if (reviewerOnly && nextView !== "settings" && nextView !== "invitations")
+      return;
     if (nextView === "settings" && !configUpdating)
-      void loadConfig(session.token);
+      void loadConfig(session.token, config?.branchId);
+    if (nextView === "invitations" && !invitationMutationToken.current)
+      void loadInvitations(session.token, true);
+    if (nextView === "access-reviews" && !accessReviewMutationToken.current)
+      void loadAccessReviews(session.token);
     setView(nextView);
     setFilter(nextFilter);
     setServiceFilter("all");
     setQuery("");
     setSelectedId(null);
     setPendingAction(null);
+    if (menuOpen) workspaceRef.current?.focus();
     setMenuOpen(false);
   }
 
@@ -596,88 +935,128 @@ export default function StaffWorkspace() {
           </p>
         </section>
         <section className="signin-panel">
-          <form className="signin-form" method="post" onSubmit={signIn}>
-            <div className="mobile-brand">
-              <Brand />
-            </div>
-            <span className="label-muted">STAFF ACCESS</span>
-            <h2>Welcome to your workspace</h2>
-            <p className="muted">
-              Sign in with your staff credentials and a current authenticator
-              code.
-            </p>
-            <fieldset disabled={signingIn}>
-              <legend className="sr-only">Staff credentials</legend>
-              <div className="credential-fields">
-                <label htmlFor="account">Account</label>
-                <input
-                  id="account"
-                  name="account"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="e.g. delhi"
-                  value={account}
-                  required
-                  onChange={(event) => setAccount(event.target.value)}
-                />
-                <label htmlFor="password">Password</label>
-                <input
-                  id="password"
-                  name="password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  required
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-                <label htmlFor="code">Authenticator code</label>
-                <input
-                  id="code"
-                  name="code"
-                  type="password"
-                  autoComplete="one-time-code"
-                  inputMode="numeric"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  value={code}
-                  required
-                  aria-describedby="code-help"
-                  onChange={(event) => setCode(event.target.value)}
-                />
-                <p id="code-help">Enter the current six-digit code.</p>
+          {pairing ? (
+            <StaffPairing
+              api={api}
+              docker={docker}
+              recover={pairing === "recover"}
+              close={(name) => {
+                setPairing(null);
+                if (name) {
+                  setAccount(name);
+                  setNotice(
+                    "Authenticator saved. Wait for the next code before signing in.",
+                  );
+                }
+              }}
+            />
+          ) : (
+            <form className="signin-form" method="post" onSubmit={signIn}>
+              <div className="mobile-brand">
+                <Brand />
               </div>
-            </fieldset>
-            {error && (
-              <p role="alert" className="message error">
-                {error}
+              <span className="label-muted">STAFF ACCESS</span>
+              <h2>Welcome to your workspace</h2>
+              <p className="muted">
+                Sign in with your staff credentials and a current authenticator
+                code.
               </p>
-            )}
-            {notice && (
-              <p role="status" className="message success">
-                {notice}
-              </p>
-            )}
-            <button
-              className="button primary wide"
-              type="submit"
-              disabled={signingIn}
-            >
-              {signingIn ? "Signing in…" : "Enter staff workspace"}
-              <span aria-hidden="true">→</span>
-            </button>
-            <div className="demo-note">
-              <span className="small-dot" aria-hidden="true" />
-              <div>
-                <strong>Local demonstration</strong>
-                <p>
-                  Run <code>pnpm staff:code &lt;account&gt;</code> in the local
-                  terminal to retrieve your synthetic account credentials and
-                  current authenticator code.
+              <fieldset disabled={signingIn}>
+                <legend className="sr-only">Staff credentials</legend>
+                <div className="credential-fields">
+                  <label htmlFor="account">Account</label>
+                  <input
+                    id="account"
+                    name="account"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder="e.g. delhi"
+                    value={account}
+                    required
+                    onChange={(event) => setAccount(event.target.value)}
+                  />
+                  <label htmlFor="password">Password</label>
+                  <input
+                    id="password"
+                    name="password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={password}
+                    required
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                  <label htmlFor="code">Authenticator code</label>
+                  <input
+                    id="code"
+                    name="code"
+                    type="password"
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    value={code}
+                    required
+                    aria-describedby="code-help"
+                    onChange={(event) => setCode(event.target.value)}
+                  />
+                  <p id="code-help">Enter the current six-digit code.</p>
+                </div>
+              </fieldset>
+              {error && (
+                <p role="alert" className="message error">
+                  {error}
                 </p>
+              )}
+              {notice && (
+                <p role="status" className="message success">
+                  {notice}
+                </p>
+              )}
+              <button
+                className="button primary wide"
+                type="submit"
+                disabled={signingIn}
+              >
+                {signingIn ? "Signing in…" : "Enter staff workspace"}
+                <span aria-hidden="true">→</span>
+              </button>
+              <div className="pair-actions">
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  data-testid="staff-enroll"
+                  onClick={() => beginPairing("enroll")}
+                >
+                  Activate invitation
+                </button>
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  data-testid="staff-recover"
+                  onClick={() => beginPairing("recover")}
+                >
+                  Recover staff access
+                </button>
               </div>
-            </div>
-          </form>
+              <div className="demo-note">
+                <span className="small-dot" aria-hidden="true" />
+                <div>
+                  <strong>Local demonstration</strong>
+                  <p>
+                    Run{" "}
+                    <code>
+                      {docker
+                        ? ".local/dc run --rm --no-deps bootstrap pnpm staff:code delhi-admin"
+                        : "pnpm staff:code delhi-admin"}
+                    </code>{" "}
+                    in the local terminal to retrieve the demo team
+                    administrator credentials and current authenticator code.
+                  </p>
+                </div>
+              </div>
+            </form>
+          )}
         </section>
       </main>
     );
@@ -725,7 +1104,10 @@ export default function StaffWorkspace() {
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>
-      <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
+      <aside
+        id="workspace-sidebar"
+        className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}
+      >
         <Brand name={brand} />
         <div className="org-card">
           <span className="org-avatar" aria-hidden="true">
@@ -754,7 +1136,7 @@ export default function StaffWorkspace() {
         )}
         <nav aria-label="Workspace navigation">
           <span className="nav-section">WORKSPACE</span>
-          {!reviewerOnly && (
+          {!reviewerOnly && !teamAdmin && (
             <>
               <button
                 className={`nav-button ${view === "overview" ? "active" : ""}`}
@@ -786,17 +1168,40 @@ export default function StaffWorkspace() {
               </button>
             </>
           )}
+          {!teamAdmin && (
+            <button
+              className={`nav-button ${view === "settings" ? "active" : ""}`}
+              aria-current={view === "settings" ? "page" : undefined}
+              onClick={() => navigate("settings")}
+            >
+              <span className="nav-icon settings-icon" aria-hidden="true">
+                <i />
+                <i />
+              </span>
+              Brand settings
+            </button>
+          )}
           <button
-            className={`nav-button ${view === "settings" ? "active" : ""}`}
-            aria-current={view === "settings" ? "page" : undefined}
-            onClick={() => navigate("settings")}
+            className={`nav-button ${view === "invitations" ? "active" : ""}`}
+            aria-current={view === "invitations" ? "page" : undefined}
+            onClick={() => navigate("invitations")}
           >
-            <span className="nav-icon settings-icon" aria-hidden="true">
-              <i />
-              <i />
-            </span>
-            Brand settings
+            <span className="nav-icon invitation-icon" aria-hidden="true" />
+            Invitations
           </button>
+          {teamAdmin && (
+            <button
+              className={`nav-button ${view === "access-reviews" ? "active" : ""}`}
+              aria-current={view === "access-reviews" ? "page" : undefined}
+              onClick={() => navigate("access-reviews")}
+            >
+              <span className="nav-icon queue-icon" aria-hidden="true">
+                <i />
+                <i />
+              </span>
+              Access reviews
+            </button>
+          )}
         </nav>
         <div className="sidebar-bottom">
           <span className="demo-badge">
@@ -809,7 +1214,13 @@ export default function StaffWorkspace() {
             <div>
               <strong>{session.user.name}</strong>
               <span>
-                {reviewerOnly ? "Configuration reviewer" : "Provider staff"}
+                {teamAdmin
+                  ? "Team administrator"
+                  : reviewerOnly
+                    ? "Configuration reviewer"
+                    : membership?.caseReadOnly
+                      ? "Case observer"
+                      : "Provider staff"}
               </span>
             </div>
           </div>
@@ -833,6 +1244,7 @@ export default function StaffWorkspace() {
             className="mobile-menu"
             onClick={() => setMenuOpen((previous) => !previous)}
             aria-expanded={menuOpen}
+            aria-controls="workspace-sidebar"
             aria-label={menuOpen ? "Close navigation" : "Open navigation"}
           >
             ☰
@@ -840,35 +1252,107 @@ export default function StaffWorkspace() {
           <div className="breadcrumbs">
             <span>Provider workspace</span>
             <span aria-hidden="true">/</span>
-            <strong>
-              {view === "settings"
-                ? "Brand settings"
-                : view === "overview"
-                  ? "Overview"
-                  : "Request queue"}
-            </strong>
+            <strong>{viewLabels[view]}</strong>
           </div>
           <button
             className="button secondary refresh"
             disabled={
-              loading ||
-              updating ||
-              signingOut ||
-              configLoading ||
-              configUpdating
+              view === "invitations"
+                ? invitationLoading || invitationUpdating
+                : view === "access-reviews"
+                  ? accessReviewLoading || accessReviewUpdating
+                  : loading ||
+                    updating ||
+                    signingOut ||
+                    configLoading ||
+                    configUpdating
             }
             onClick={() =>
-              view === "settings"
-                ? loadConfig(session.token)
-                : loadCases(session.token)
+              view === "invitations"
+                ? loadInvitations(session.token, true)
+                : view === "access-reviews"
+                  ? loadAccessReviews(session.token)
+                  : view === "settings"
+                    ? loadConfig(session.token, config?.branchId)
+                    : loadCases(session.token)
             }
           >
             <span aria-hidden="true">↻</span>
-            {loading || configLoading ? "Refreshing…" : "Refresh"}
+            {(
+              view === "invitations"
+                ? invitationLoading
+                : view === "access-reviews"
+                  ? accessReviewLoading
+                  : loading || configLoading
+            )
+              ? "Refreshing…"
+              : "Refresh"}
           </button>
         </header>
         <div className="workspace-content">
-          {view === "settings" || reviewerOnly ? (
+          {view === "access-reviews" && teamAdmin ? (
+            <>
+              <div className="page-heading">
+                <div>
+                  <h1>Access reviews</h1>
+                  <p>
+                    Review accepted coordinator memberships for{" "}
+                    {session.user.organization}.
+                  </p>
+                </div>
+              </div>
+              {accessReviewError && (
+                <p role="alert" className="message error">
+                  {accessReviewError}
+                </p>
+              )}
+              {accessReviewNotice && (
+                <p role="status" className="message success">
+                  {accessReviewNotice}
+                </p>
+              )}
+              <AccessReviews
+                key={session.membershipId}
+                reviews={accessReviews}
+                organization={session.user.organization}
+                loading={accessReviewLoading}
+                updating={accessReviewUpdating}
+                change={updateAccessReview}
+              />
+            </>
+          ) : view === "invitations" || teamAdmin ? (
+            <>
+              <div className="page-heading">
+                <div>
+                  <h1>Invitations</h1>
+                  <p>
+                    {teamAdmin
+                      ? "Manage staff onboarding for your organization."
+                      : "Review invitations to join other provider organizations."}
+                  </p>
+                </div>
+              </div>
+              {invitationError && (
+                <p role="alert" className="message error">
+                  {invitationError}
+                </p>
+              )}
+              {invitationNotice && (
+                <p role="status" className="message success">
+                  {invitationNotice}
+                </p>
+              )}
+              <Invitations
+                key={session.membershipId}
+                inbox={invitations}
+                organization={session.user.organization}
+                admin={teamAdmin}
+                loading={invitationLoading}
+                updating={invitationUpdating}
+                change={updateInvitation}
+              />
+            </>
+          ) : view === "settings" || reviewerOnly ? (
             <>
               <div className="page-heading">
                 <div>
@@ -879,6 +1363,35 @@ export default function StaffWorkspace() {
                   </p>
                 </div>
               </div>
+              {config && (config.branches.length > 0 || config.branchId) && (
+                <div className="config-form scope-picker">
+                  <label htmlFor="branding-scope">Branding scope</label>
+                  <select
+                    id="branding-scope"
+                    value={config.branchId ?? ""}
+                    disabled={
+                      configLoading ||
+                      configUpdating ||
+                      signingOut ||
+                      config.branchLocked
+                    }
+                    onChange={(event) => {
+                      setConfigNotice("");
+                      void loadConfig(session.token, event.target.value);
+                    }}
+                  >
+                    {!config.branchLocked && (
+                      <option value="">Organization</option>
+                    )}
+                    {config.branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.provider}
+                      </option>
+                    ))}
+                  </select>
+                  {configLoading && <p role="status">Loading branding…</p>}
+                </div>
+              )}
               {configError && (
                 <p role="alert" className="message error">
                   {configError}
@@ -891,7 +1404,7 @@ export default function StaffWorkspace() {
               )}
               {config ? (
                 <BrandSettings
-                  key={`${session.membershipId}:${config.history[0]?.version ?? 0}`}
+                  key={`${session.membershipId}:${config.branchId}:${config.history[0]?.version ?? 0}`}
                   config={config}
                   busy={configLoading || configUpdating || signingOut}
                   change={updateConfig}
@@ -1265,58 +1778,70 @@ export default function StaffWorkspace() {
                       </div>
                     </dl>
                     <div className="actions-panel">
-                      <h3>Manage request</h3>
-                      {allowedActions(selected.status).length ? (
-                        <p>Select the next status for this request.</p>
-                      ) : (
-                        <p>This request has reached its final status.</p>
-                      )}
-                      {selected.status === "REVIEWING" && (
+                      {membership?.caseReadOnly ? (
                         <p>
-                          Confirmation records provider acceptance of the care
-                          request. Clinical decisions remain with the provider.
+                          Read-only access. Your role can view requests but
+                          cannot change their status.
                         </p>
-                      )}
-                      {pendingAction ? (
-                        <div
-                          className="confirmation"
-                          role="group"
-                          aria-label="Confirm status change"
-                        >
-                          <p>
-                            <strong>
-                              Update status to{" "}
-                              {statusLabels[pendingAction].toLowerCase()}?
-                            </strong>
-                          </p>
-                          <button
-                            className={`button ${pendingAction === "DECLINED" ? "danger" : "primary"}`}
-                            onClick={updateCase}
-                            disabled={updating || loading}
-                          >
-                            {updating ? "Updating…" : "Confirm status change"}
-                          </button>
-                          <button
-                            className="button secondary"
-                            onClick={() => setPendingAction(null)}
-                            disabled={updating}
-                          >
-                            Cancel
-                          </button>
-                        </div>
                       ) : (
-                        <div className="action-buttons">
-                          {allowedActions(selected.status).map((action) => (
-                            <button
-                              key={action}
-                              className={`button ${action === "DECLINED" ? "outline-danger" : "primary"}`}
-                              disabled={updating || loading || signingOut}
-                              onClick={() => setPendingAction(action)}
+                        <>
+                          <h3>Manage request</h3>
+                          {allowedActions(selected.status).length ? (
+                            <p>Select the next status for this request.</p>
+                          ) : (
+                            <p>This request has reached its final status.</p>
+                          )}
+                          {selected.status === "REVIEWING" && (
+                            <p>
+                              Confirmation records provider acceptance of the
+                              care request. Clinical decisions remain with the
+                              provider.
+                            </p>
+                          )}
+                          {pendingAction ? (
+                            <div
+                              className="confirmation"
+                              role="group"
+                              aria-label="Confirm status change"
                             >
-                              {actionLabels[action]}
-                            </button>
-                          ))}
-                        </div>
+                              <p>
+                                <strong>
+                                  Update status to{" "}
+                                  {statusLabels[pendingAction].toLowerCase()}?
+                                </strong>
+                              </p>
+                              <button
+                                className={`button ${pendingAction === "DECLINED" ? "danger" : "primary"}`}
+                                onClick={updateCase}
+                                disabled={updating || loading}
+                              >
+                                {updating
+                                  ? "Updating…"
+                                  : "Confirm status change"}
+                              </button>
+                              <button
+                                className="button secondary"
+                                onClick={() => setPendingAction(null)}
+                                disabled={updating}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="action-buttons">
+                              {allowedActions(selected.status).map((action) => (
+                                <button
+                                  key={action}
+                                  className={`button ${action === "DECLINED" ? "outline-danger" : "primary"}`}
+                                  disabled={updating || loading || signingOut}
+                                  onClick={() => setPendingAction(action)}
+                                >
+                                  {actionLabels[action]}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>

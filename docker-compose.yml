@@ -1,0 +1,259 @@
+name: medicompare-container-local
+
+x-workspace: &workspace
+  image: medicompare-container-local/workspace
+  build:
+    context: .
+    dockerfile: Dockerfile
+  init: true
+  network_mode: service:gateway
+
+services:
+  # The existing demo guards and web rewrites require loopback. This
+  # namespace is shared by the services, with three narrow host forwards.
+  gateway:
+    image: node:24-bookworm-slim
+    user: node
+    init: true
+    ports:
+      - "127.0.0.1:13000:13000"
+      - "127.0.0.1:13001:13001"
+      - "127.0.0.1:14000:14000"
+    command:
+      - node
+      - -e
+      - |
+        const net = require("node:net");
+        for (const port of [3000, 3001, 4000]) {
+          net.createServer((client) => {
+            const upstream = net.connect(port, "127.0.0.1");
+            upstream.on("error", () => client.destroy());
+            client.on("error", () => upstream.destroy());
+            client.pipe(upstream).pipe(client);
+          }).listen(port + 10000, "0.0.0.0");
+        }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          const net = require("node:net");
+          for (const port of [13000, 13001, 14000]) {
+            const socket = net.connect(port, "127.0.0.1", () => socket.end());
+            socket.on("error", () => process.exit(1));
+          }
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres:
+    build:
+      context: ./infra
+      dockerfile_inline: |
+        FROM postgres:17-bookworm
+        COPY --chmod=0444 init.sql /docker-entrypoint-initdb.d/01-role.sql
+    network_mode: service:gateway
+    depends_on:
+      gateway:
+        condition: service_healthy
+    environment:
+      POSTGRES_DB: medicompare_demo
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+      POSTGRES_PASSWORD: ${CONTAINER_PG_ADMIN_PASSWORD:?generate container admin password}
+      APP_PASSWORD: ${CONTAINER_PG_APP_PASSWORD:?generate container migration password}
+      PGPORT: "55432"
+    command: ["postgres", "-h", "127.0.0.1", "-p", "55432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "55432", "-U", "postgres", "-d", "medicompare_demo"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    network_mode: service:gateway
+    depends_on:
+      gateway:
+        condition: service_healthy
+    environment:
+      REDISCLI_AUTH: ${CONTAINER_REDIS_PASSWORD:?generate Redis password}
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        printf 'requirepass %s\n' "$$REDISCLI_AUTH" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf --bind 127.0.0.1 --protected-mode yes --appendonly yes --maxmemory-policy noeviction
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -h 127.0.0.1 ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    build:
+      context: ./infra
+      dockerfile_inline: |
+        FROM alpine:3.23
+        RUN apk add --no-cache minio=0.20251015.172955-r6 curl && mkdir -p /data /sandbox && chown 10001:10001 /data /sandbox
+        ENV HOME=/sandbox MINIO_BROWSER=off MINIO_UPDATE=off MINIO_CALLHOME_ENABLE=off
+        USER 10001:10001
+        ENTRYPOINT ["minio"]
+    network_mode: service:gateway
+    depends_on:
+      gateway:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: medicompare-local
+      MINIO_ROOT_PASSWORD: ${CONTAINER_MINIO_PASSWORD:?generate container storage password}
+    command: ["server", "/data", "--address", "127.0.0.1:9000", "--console-address", "127.0.0.1:9001"]
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  bootstrap:
+    <<: *workspace
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DEMO_MODE: "true"
+      DATABASE_URL: postgresql://mc_app:${CONTAINER_PG_APP_PASSWORD:?generate container migration password}@127.0.0.1:55432/medicompare_demo
+      QUEUE_PASSWORD: ${CONTAINER_REDIS_PASSWORD:?generate Redis password}
+      PG_ADMIN_PASSWORD: ${CONTAINER_PG_ADMIN_PASSWORD:?generate container admin password}
+    volumes:
+      - bootstrap-state:/workspace/.local
+      - api-state:/runtime/api
+      - worker-state:/runtime/worker
+    command:
+      - sh
+      - -ec
+      - |
+        pnpm --filter @medicompare/api db:migrate
+        if [ ! -f .local/seeded ]; then
+          pnpm --filter @medicompare/api db:seed
+          touch .local/seeded
+        fi
+        pnpm --filter @medicompare/api db:admin
+        pnpm --filter @medicompare/api db:patient
+        pnpm db:roles --compose
+        install -m 0600 .local/api.env .local/staff.key /runtime/api/
+        install -m 0600 .local/worker.env /runtime/worker/
+        umask 077
+        mkdir -p /runtime/worker/services
+        printf 'REDIS_URL=redis://default:%s@127.0.0.1:6379\n' "$$QUEUE_PASSWORD" > /runtime/worker/services/redis.env
+
+  api:
+    <<: *workspace
+    environment:
+      MC_OTP_DIR: /tmp/mc-otp
+    working_dir: /workspace/apps/api
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    volumes:
+      - api-state:/workspace/.local:ro
+    command: ["node", "dist/src/main.js"]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          fetch("http://127.0.0.1:4000/v1/health").then(async (res) => {
+            if (!res.ok || !(await res.json()).ok) process.exit(1);
+          })
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    <<: *workspace
+    working_dir: /workspace/apps/worker
+    depends_on:
+      redis:
+        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+    volumes:
+      - worker-state:/workspace/.local
+    command:
+      - sh
+      - -ec
+      - |
+        rm -f ../../.local/worker.heartbeat
+        exec node --env-file=../../.local/worker.env dist/main.js
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          const fs = require("node:fs");
+          const file = "../../.local/worker.heartbeat";
+          const pid = Number(fs.readFileSync(file, "utf8"));
+          if (!Number.isInteger(pid) || pid < 2 || Date.now() - fs.statSync(file).mtimeMs > 15000) process.exit(1);
+          process.kill(pid, 0);
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
+
+  marketplace:
+    <<: *workspace
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["pnpm", "--filter", "@medicompare/marketplace-web", "start"]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          for (const path of ["/", "/v1/health"]) {
+            fetch("http://127.0.0.1:3000" + path).then(res => {
+              if (!res.ok) process.exit(1);
+            })
+          }
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  erp:
+    <<: *workspace
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["pnpm", "--filter", "@medicompare/erp-web", "start"]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          for (const path of ["/", "/v1/health"]) {
+            fetch("http://127.0.0.1:3001" + path).then(res => {
+              if (!res.ok) process.exit(1);
+            })
+          }
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:
+  bootstrap-state:
+  api-state:
+  worker-state:

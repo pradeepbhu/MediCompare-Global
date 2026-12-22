@@ -38,6 +38,7 @@ model User {
   name        String
   role        Role
   credential  StaffCredential?
+  patientCredential PatientCredential?
   memberships Membership[]
   sessions    Session[]
   cases       CareCase[]
@@ -45,6 +46,32 @@ model User {
 }
 
 model StaffCredential {
+  recoveryHashes String[] @default([])
+  userId       String @id @db.Uuid
+  user         User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  salt         String
+  passwordHash String
+  sealedSecret String
+  lastStep     Int    @default(-1)
+}
+
+model PatientIdentity {
+  provider String
+  subject String
+  userId String @db.Uuid
+  credential PatientCredential @relation(fields:[userId],references:[userId],onDelete:Cascade)
+  createdAt DateTime @default(now())
+  @@id([provider,subject])
+  @@unique([userId,provider])
+}
+
+model PatientCredential {
+  identities PatientIdentity[]
+  phoneVerifiedAt DateTime?
+  emailVerifiedAt DateTime?
+  consentVersion String?
+  consentedAt DateTime?
+  recoveryHashes String[] @default([])
   userId       String @id @db.Uuid
   user         User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   salt         String
@@ -65,6 +92,7 @@ model Session {
 
   @@index([expiresAt])
   @@index([userId, revokedAt, expiresAt])
+  @@index([membershipId, revokedAt])
 }
 
 model Organization {
@@ -77,6 +105,14 @@ model Organization {
 }
 
 model Membership {
+  caseRoleId String? @db.Uuid
+  caseRole CaseRole? @relation(fields:[caseRoleId,tenantId],references:[id,tenantId],onDelete:NoAction,onUpdate:NoAction)
+  caseReadOnly Boolean @default(false)
+  teamAdmin    Boolean      @default(false)
+  invitationId String?      @unique @db.Uuid
+  invitation   StaffInvitation? @relation(fields: [invitationId], references: [id], onDelete: SetNull)
+  reviewedAt   DateTime?
+  revokedAt    DateTime?
   configAccess ConfigAccess @default(read)
   id           String       @id @default(uuid()) @db.Uuid
   userId       String       @db.Uuid
@@ -119,7 +155,25 @@ model MarketRoute {
   @@index([destinationId, type, enabled])
 }
 
+model CaseRole {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  branchId String @db.Uuid
+  branch Branch @relation(fields:[branchId,tenantId],references:[id,tenantId],onDelete:NoAction,onUpdate:NoAction)
+  name String
+  canReview Boolean @default(false)
+  retiredAt DateTime?
+  permissions String[]
+  createdAt DateTime @default(now())
+  invitations StaffInvitation[]
+  memberships Membership[]
+  @@unique([id,tenantId])
+  @@unique([tenantId,name])
+}
+
 model Branch {
+  branding ConfigRevision[]
+  caseRoles CaseRole[]
   id         String       @id @default(uuid()) @db.Uuid
   tenantId   String       @db.Uuid
   provider   String       @unique
@@ -178,6 +232,7 @@ model CareCase {
 }
 
 model AuditEvent {
+  configBranchId String? @db.Uuid
   configVersion Int?
   id            String   @id @default(uuid()) @db.Uuid
   actorId       String   @db.Uuid
@@ -188,6 +243,7 @@ model AuditEvent {
 
   @@index([tenantId, createdAt])
   @@index([caseId, createdAt])
+  @@index([tenantId, action, createdAt(sort: Desc)], map: "AuditEvent_access_lookup")
 }
 
 model OutboxEvent {
@@ -225,6 +281,10 @@ enum ConfigState {
 }
 
 model ConfigRevision {
+  scopeKey String @default("tenant")
+  branchId String? @db.Uuid
+  branch Branch? @relation(fields:[branchId,tenantId],references:[id,tenantId],onDelete:NoAction,onUpdate:NoAction)
+  inherit Boolean @default(false)
   tenantId     String       @db.Uuid
   tenant       Organization @relation(fields: [tenantId], references: [id])
   version      Int
@@ -238,5 +298,22 @@ model ConfigRevision {
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
 
-  @@id([tenantId, version])
+  @@id([tenantId, scopeKey, version])
+}
+
+model StaffInvitation {
+  caseRoleId String? @db.Uuid
+  caseRole CaseRole? @relation(fields:[caseRoleId,tenantId],references:[id,tenantId],onDelete:NoAction,onUpdate:NoAction)
+  membership Membership?
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  issuerId String @db.Uuid
+  recipientId String @db.Uuid
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  acceptedAt DateTime?
+  revokedAt DateTime?
+
+  @@index([tenantId, createdAt])
+  @@index([recipientId, createdAt])
 }

@@ -7,6 +7,8 @@ import {
   Get,
   Headers,
   Patch,
+  NotFoundException,
+  Query,
   Post,
 } from '@nestjs/common'
 import {
@@ -17,12 +19,33 @@ import {
   ApiPropertyOptional,
 } from '@nestjs/swagger'
 import { ConfigAccess, type ConfigRevision, ConfigState } from '@prisma/client'
-import { IsIn, IsInt, IsString, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator'
+import {
+  IsUUID,
+  Equals,
+  IsIn,
+  IsInt,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateIf,
+} from 'class-validator'
 import { draft, approve, publish, restore, resolveSettings } from '@medicompare/config'
 import { AuthService } from './auth'
 import { Database } from './database'
 
+class BrandScopeQuery {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsUUID()
+  branchId?: string
+}
 class DraftInput {
+  @ApiPropertyOptional({ enum: [true] })
+  @ValidateIf((_, value) => value !== undefined)
+  @Equals(true)
+  inherit?: boolean
   @ApiProperty({ minimum: 0 }) @IsInt() @Min(0) @Max(2147483646) expectedVersion!: number
   @ApiPropertyOptional({ maxLength: 60 })
   @ValidateIf((_, value) => value !== undefined)
@@ -39,15 +62,24 @@ class DraftInput {
 class ReviewInput {
   @ApiProperty({ minimum: 1 }) @IsInt() @Min(1) version!: number
   @ApiProperty({ enum: ['approve', 'publish'] }) @IsIn(['approve', 'publish']) action!:
-    | 'approve'
-    | 'publish'
+    'approve' | 'publish'
+}
+class BrandBranch {
+  @ApiProperty() id!: string
+  @ApiProperty() provider!: string
 }
 class HistoryEntry {
+  @ApiPropertyOptional() inherit?: boolean
   @ApiProperty() version!: number
   @ApiProperty() brand!: string
   @ApiProperty({ enum: ConfigState }) state!: ConfigState
 }
 class ConfigView {
+  @ApiProperty({ type: [BrandBranch] }) branches!: BrandBranch[]
+  @ApiProperty({ type: String, nullable: true }) branchId!: string | null
+  @ApiProperty() branchLocked!: boolean
+  @ApiProperty() organizationBrand!: string
+  @ApiProperty() inherited!: boolean
   @ApiProperty() brand!: string
   @ApiProperty({ enum: ConfigAccess }) access!: ConfigAccess
   @ApiProperty({ type: [HistoryEntry] }) history!: HistoryEntry[]
@@ -55,7 +87,9 @@ class ConfigView {
 
 function revision(row: ConfigRevision): ReturnType<typeof draft> {
   return {
-    scope: { level: 'tenant', id: row.tenantId },
+    scope: row.branchId
+      ? { level: 'branch', id: row.branchId }
+      : { level: 'tenant', id: row.tenantId },
     version: row.version,
     state: row.state,
     patch: { brand: row.brand },
@@ -77,52 +111,91 @@ export class ConfigController {
 
   @Get()
   @ApiOkResponse({ type: ConfigView })
-  read(@Headers('authorization') header: string) {
-    return this.execute(header)
+  read(@Headers('authorization') header: string, @Query() query: BrandScopeQuery) {
+    return this.execute(header, query.branchId)
   }
 
   @Post()
   @ApiCreatedResponse({ type: ConfigView })
-  create(@Headers('authorization') header: string, @Body() data: DraftInput) {
+  create(
+    @Headers('authorization') header: string,
+    @Query() query: BrandScopeQuery,
+    @Body() data: DraftInput,
+  ) {
     if (
-      (data.brand === undefined) === (data.restoreVersion === undefined) ||
+      [data.brand, data.restoreVersion, data.inherit].filter((value) => value !== undefined)
+        .length !== 1 ||
+      (data.inherit && !query.branchId) ||
       data.brand?.trim() === '' ||
       (data.brand?.length ?? 0) > 60
     )
-      throw new BadRequestException('Supply one brand or published version')
-    return this.execute(header, data)
+      throw new BadRequestException('Choose a brand, a published version or branch inheritance')
+    return this.execute(header, query.branchId, data)
   }
 
   @Patch()
   @ApiOkResponse({ type: ConfigView })
-  transition(@Headers('authorization') header: string, @Body() data: ReviewInput) {
-    return this.execute(header, data)
+  transition(
+    @Headers('authorization') header: string,
+    @Query() query: BrandScopeQuery,
+    @Body() data: ReviewInput,
+  ) {
+    return this.execute(header, query.branchId, data)
   }
 
-  private async execute(header: string, input?: DraftInput | ReviewInput): Promise<ConfigView> {
-    const { userId, tenantId, configAccess: access } = await this.auth.actor(header)
-    if (!tenantId || !access) throw new ForbiddenException()
-    const scope = { level: 'tenant', id: tenantId } as const
-    const grants =
-      access === 'draft'
-        ? [{ scope, action: 'draft' } as const]
-        : access === 'review'
-          ? [{ scope, action: 'approve' } as const, { scope, action: 'publish' } as const]
-          : []
-    const actor = { id: userId, grants }
-    if (input && access !== ('expectedVersion' in input ? 'draft' : 'review'))
-      throw new ForbiddenException()
+  private async execute(
+    header: string,
+    requested?: string,
+    input?: DraftInput | ReviewInput,
+  ): Promise<ConfigView> {
     return this.db.$transaction(async (tx) => {
+      const {
+        actor: { teamAdmin, userId, tenantId, caseRoleId, configAccess: access },
+      } = await this.auth.session(header, tx)
+      if (teamAdmin || !tenantId || !access) throw new ForbiddenException()
+      let branchId = requested?.toLowerCase() ?? null
+      if (caseRoleId) {
+        await tx.$queryRaw`SELECT set_config('mc.case_role',${caseRoleId},true)`
+        const role = await tx.caseRole.findUnique({
+          where: { id: caseRoleId, tenantId },
+          select: { branchId: true },
+        })
+        if (!role || (branchId && role.branchId !== branchId)) throw new NotFoundException()
+        branchId = role.branchId
+      }
+      const branches = await tx.branch.findMany({
+        where: { tenantId, ...(caseRoleId && branchId ? { id: branchId } : {}) },
+        select: { id: true, provider: true },
+        orderBy: { provider: 'asc' },
+      })
+      if (branchId && !branches.some((b) => b.id === branchId)) throw new NotFoundException()
+      const scopeKey = branchId ?? 'tenant'
+      const scope = branchId
+        ? ({ level: 'branch', id: branchId } as const)
+        : ({ level: 'tenant', id: tenantId } as const)
+      const grants =
+        access === 'draft'
+          ? [{ scope, action: 'draft' } as const]
+          : access === 'review'
+            ? [{ scope, action: 'approve' } as const, { scope, action: 'publish' } as const]
+            : []
+      const actor = { id: userId, grants }
+      if (input && access !== ('expectedVersion' in input ? 'draft' : 'review'))
+        throw new ForbiddenException()
       // Brand reviewers never receive a patient or case-tenant scope.
-      await tx.$queryRaw`SELECT set_config('mc.config_tenant',${tenantId},true)`
+      await tx.$queryRaw`SELECT set_config('mc.config_tenant',${tenantId},true),set_config('mc.config_branch',${branchId ?? ''},true) AS branch`
       if (input) {
         // Serialize writers for this tenant even before the first revision exists.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${tenantId}, 0))`
       }
-      const rows = await tx.configRevision.findMany({
-        where: { tenantId },
+      const visible = await tx.configRevision.findMany({
+        where: { tenantId, scopeKey: { in: ['tenant', scopeKey] } },
         orderBy: { version: 'desc' },
       })
+      const rows = visible.filter((row) => row.scopeKey === scopeKey)
+      const parent = branchId ? visible.filter((row) => !row.branchId) : rows
+      const fallback = () =>
+        resolveSettings({ tenant: tenantId }, parent.map(revision), Date.now()).brand
       const current = rows[0]
       const conflict = new ConflictException(
         'Reload the configuration and check the latest version',
@@ -137,11 +210,14 @@ export class ConfigController {
           throw new BadRequestException('Select a published version')
         const created = source
           ? restore(actor, revision(source), version)
-          : draft(actor, scope, version, { brand: input.brand })
+          : draft(actor, scope, version, { brand: input.inherit ? fallback() : input.brand })
         rows.unshift(
           await tx.configRevision.create({
             data: {
               tenantId,
+              branchId,
+              scopeKey,
+              inherit: source?.inherit ?? input.inherit ?? false,
               version,
               author: userId,
               brand: created.patch.brand!,
@@ -162,7 +238,10 @@ export class ConfigController {
             ? approve(actor, revision(current))
             : publish(actor, revision(current), Date.now())
         rows[0] = await tx.configRevision.update({
-          where: { tenantId_version: { tenantId, version: input.version }, state: current.state },
+          where: {
+            tenantId_scopeKey_version: { tenantId, scopeKey, version: input.version },
+            state: current.state,
+          },
           data: {
             state: changed.state,
             reviewer: changed.reviewer,
@@ -180,14 +259,30 @@ export class ConfigController {
             tenantId,
             action: 'config.' + action,
             configVersion: rows[0]!.version,
+            configBranchId: branchId,
           },
         })
       }
-      const active = resolveSettings({ tenant: tenantId }, rows.map(revision), Date.now())
+      const organizationBrand = fallback()
+      const live = rows.find(
+        (row) =>
+          row.state === 'published' && row.effectiveAt && row.effectiveAt.valueOf() <= Date.now(),
+      )
+      const inherited = !!branchId && (!live || live.inherit)
       return {
-        brand: active.brand,
+        branches,
+        branchId,
+        branchLocked: !!caseRoleId,
+        organizationBrand,
+        inherited,
+        brand: !branchId || inherited ? organizationBrand : live!.brand,
         access,
-        history: rows.map(({ version, brand, state }) => ({ version, brand, state })),
+        history: rows.map(({ version, brand, state, inherit }) => ({
+          version,
+          brand,
+          state,
+          ...(inherit ? { inherit: true } : {}),
+        })),
       }
     })
   }

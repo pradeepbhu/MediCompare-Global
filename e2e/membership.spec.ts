@@ -54,3 +54,18 @@ test("server revocation clears staff queue, details and cached branding on refre
   await expect(page.locator("tbody, #detail-heading, .sidebar")).toHaveCount(0);
   await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
 });
+
+test("observer can read the queue without status or team controls", async ({
+  page,
+}) => {
+  await page.goto("http://127.0.0.1:3001");
+  await staffLogin(page, "desk-observer");
+  await expect(page.getByText("Case observer", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Access reviews" }),
+  ).toHaveCount(0);
+  await page.locator("tbody tr button").first().click();
+  await expect(page.getByText(/Read-only access/)).toBeVisible();
+  await expect(page.locator(".action-buttons button")).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+});

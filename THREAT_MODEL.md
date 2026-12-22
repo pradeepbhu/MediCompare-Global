@@ -73,3 +73,7 @@ Priority reflects the expected effect in a future system handling real data.
 2. Verify that tests exercise ordinary application entry points and direct data isolation, including consecutive requests using different tenant contexts on pooled connections.
 3. Verify that every future protected endpoint has explicit permission, scope and consent enforcement before adding it to the UI.
 4. For production, validate identity, authorization, privacy, network, database, storage, dependency and incident-response controls through independent security assessment. Confirm lawful service and geographic scope, and obtain required clinical, legal and operational approvals.
+
+## Local onboarding checkpoint · 2026-12-20
+
+Duplicate issue attempts serialize per organization and recipient. Forced row security scopes lists. Acceptance checks the issuer and expiry in PostgreSQL. Pending cancellation cannot withdraw an accepted grant. A guarded decision function verifies the live administrator, serializes target login and switching, rejects stale reviews and revokes only matching sessions. Redis dispatch contains tenant references. Local object storage is excluded from patient workflows.

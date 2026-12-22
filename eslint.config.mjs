@@ -5,6 +5,9 @@ export default ts.config(
   {
     ignores: [
       "**/.next/**",
+      "**/android/**",
+      "**/ios/**",
+      "**/.expo/**",
       "**/dist/**",
       "**/next-env.d.ts",
       "**/node_modules/**",

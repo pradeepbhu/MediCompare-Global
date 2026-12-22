@@ -45,6 +45,16 @@ class StaffLogin {
   code!: string
 }
 
+class PatientLogin {
+  @ApiProperty({ maxLength: 77 })
+  @Matches(
+    /^(?:patient-local|[+]120255501[0-9]{2}|[+]447700900[0-9]{3}|[a-z0-9._+-]{1,64}@example\.test|[a-f0-9-]{36})$/,
+  )
+  account!: string
+  @ApiProperty({ writeOnly: true }) @IsString() @Length(1, 256) password!: string
+  @ApiProperty({ writeOnly: true }) @Matches(/^[0-9]{6}$/) code!: string
+}
+
 class SwitchMembership {
   @ApiProperty({ format: 'uuid' }) @IsUUID() membershipId!: string
 }
@@ -56,6 +66,8 @@ class Profile {
 }
 
 class MembershipView {
+  @ApiProperty() caseReadOnly!: boolean
+  @ApiProperty() teamAdmin!: boolean
   @ApiProperty({ format: 'uuid' }) id!: string
   @ApiProperty() organization!: string
   @ApiProperty({ enum: ConfigAccess }) configAccess!: ConfigAccess
@@ -67,11 +79,11 @@ class SessionView {
   @ApiProperty({ type: String, format: 'uuid', nullable: true }) membershipId!: string | null
 }
 
-class Credentials extends SessionView {
+export class Credentials extends SessionView {
   @ApiProperty() token!: string
 }
 
-const active = {
+export const active = {
   memberships: {
     where: { active: true },
     include: { tenant: true },
@@ -82,6 +94,10 @@ const active = {
 type Identity = Prisma.UserGetPayload<{ include: typeof active }>
 
 export interface Actor extends Scope {
+  caseReadOnly: boolean
+  sharedDemo: boolean
+  caseRoleId: string | null
+  teamAdmin: boolean
   configAccess: ConfigAccess | null
   user: Profile
   digest: string
@@ -98,7 +114,9 @@ function view(identity: Identity, membershipId: string | null): SessionView {
   if (role === 'STAFF' ? !membership : membershipId !== null) throw new UnauthorizedException()
   return {
     user: { name, role, organization: membership?.tenant.name ?? null },
-    memberships: memberships.map(({ id, tenant, configAccess }) => ({
+    memberships: memberships.map(({ id, tenant, configAccess, teamAdmin, caseReadOnly }) => ({
+      caseReadOnly,
+      teamAdmin,
       id,
       organization: tenant.name,
       configAccess,
@@ -107,7 +125,7 @@ function view(identity: Identity, membershipId: string | null): SessionView {
   }
 }
 
-async function issue(
+export async function issue(
   tx: Tx,
   identity: Identity,
   membershipId: string | null,
@@ -149,6 +167,10 @@ export class AuthService {
     const profile = view(session.user, session.membershipId)
     const member = session.user.memberships.find((m) => m.id === session.membershipId)
     const actor: Actor = {
+      caseRoleId: member?.caseRoleId ?? null,
+      sharedDemo: session.user.account === 'patient',
+      caseReadOnly: member?.caseReadOnly ?? false,
+      teamAdmin: member?.teamAdmin ?? false,
       configAccess: member?.configAccess ?? null,
       userId: session.userId,
       tenantId: member?.tenantId ?? null,
@@ -194,6 +216,31 @@ export class AuthController {
     return this.db.$transaction((tx) => issue(tx, user, null, 'auth.demo'))
   }
 
+  @Post('patient')
+  @ApiCreatedResponse({ type: Credentials })
+  async patient(@Body() input: PatientLogin) {
+    this.throttle(input.account)
+    const credential = await this.db.patientCredential.findFirst({
+      where: { user: { account: input.account, role: 'PATIENT', NOT: { account: 'patient' } } },
+    })
+    const step = await verifyFactors(credential, input.password, input.code)
+    if (!credential || step === null) throw new UnauthorizedException()
+    const { userId, passwordHash } = credential
+    return this.db.$transaction(async (tx) => {
+      const consumed = await tx.patientCredential.updateMany({
+        where: { userId, passwordHash, lastStep: { lt: step } },
+        data: { lastStep: step },
+      })
+      if (!consumed.count) throw new UnauthorizedException()
+      const user = await tx.user.findUnique({
+        where: { id: userId, account: input.account, role: 'PATIENT' },
+        include: active,
+      })
+      if (!user || user.memberships.length) throw new UnauthorizedException()
+      return issue(tx, user, null, 'auth.login')
+    })
+  }
+
   @Post('login')
   @ApiCreatedResponse({ type: Credentials })
   async login(@Body() input: StaffLogin) {
@@ -223,9 +270,15 @@ export class AuthController {
 
   // Login consumes the step under this same row lock. Re-read the session after
   // acquiring it so rotation cannot race account-wide revocation.
-  private async lockedStaff(header: string, tx: Tx) {
+  private async lockedIdentity(header: string, tx: Tx, allowPatient = false) {
     const { session } = await this.auth.session(header, tx)
-    if (session.user.role !== 'STAFF') throw new ForbiddenException()
+    if (session.user.role === 'PATIENT') {
+      if (!allowPatient || session.user.account === 'patient') throw new ForbiddenException()
+      const patient = await tx.$queryRaw<{ userId: string }[]>`
+        SELECT "userId" FROM "PatientCredential" WHERE "userId"=${session.userId}::uuid FOR UPDATE`
+      if (!patient.length) throw new ForbiddenException()
+      return this.auth.session(header, tx)
+    }
     const credential = await tx.$queryRaw<{ userId: string }[]>`
       SELECT "userId" FROM "StaffCredential" WHERE "userId"=${session.userId}::uuid FOR UPDATE`
     if (!credential.length) throw new UnauthorizedException()
@@ -235,10 +288,12 @@ export class AuthController {
   @ApiBearerAuth()
   @Delete('sessions')
   @HttpCode(204)
-  @ApiNoContentResponse({ description: 'All active sessions for this staff identity revoked' })
+  @ApiNoContentResponse({
+    description: 'All sessions for the authenticated staff member or individual patient revoked',
+  })
   async logoutEverywhere(@Headers('authorization') header: string) {
     await this.db.$transaction(async (tx) => {
-      const { actor } = await this.lockedStaff(header, tx)
+      const { actor } = await this.lockedIdentity(header, tx, true)
       const now = new Date()
       await tx.session.updateMany({
         where: { userId: actor.userId, revokedAt: null, expiresAt: { gt: now } },
@@ -258,7 +313,7 @@ export class AuthController {
     @Body() input: SwitchMembership,
   ) {
     return this.db.$transaction(async (tx) => {
-      const { session } = await this.lockedStaff(header, tx)
+      const { session } = await this.lockedIdentity(header, tx)
       if (
         session.user.role !== 'STAFF' ||
         session.membershipId === input.membershipId ||
